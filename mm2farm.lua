@@ -173,6 +173,7 @@ local function updateSafe()
     if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then lastSafe = r.CFrame end
 end
 local function rescueVoid()
+    if S.farm or S.flyCoins then return end
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
     if r.Position.Y < fy - 35 or r.Position.Y < -40 then
@@ -235,15 +236,62 @@ local function getCoins()
     table.sort(list, function(a,b) return a.dist < b.dist end)
     return list
 end
-local function nearestCoin() local l = getCoins(); return l[1] and l[1].part or nil end
-local function goTo(part, keepGoing)
-    if S.method == "Walk" then walkTo(part, keepGoing) else flyTo(part, keepGoing) end
+local blacklist = {}
+
+-- escolha inteligente: moeda com mais vizinhas (cluster) / distancia
+local function pickSmart()
+    local list = getCoins()
+    if #list == 0 then return nil end
+    local now = tick()
+    local best, bestScore
+    for _, info in ipairs(list) do
+        local p = info.part
+        if not (blacklist[p] and blacklist[p] > now) then
+            local nei = 0
+            for _, o in ipairs(list) do
+                if (o.part.Position - p.Position).Magnitude <= 25 then nei = nei + 1 end
+            end
+            local score = (nei + 1) / (info.dist + 10)
+            if not bestScore or score > bestScore then bestScore = score; best = p end
+        end
+    end
+    return best
 end
+
+local function nearestCoin() local l = getCoins(); return l[1] and l[1].part or nil end
+
+-- voo inteligente: reto, com deteccao de travamento e timeout por moeda
+local function smartGo(part)
+    local h = hum(); local r = hrp(); if not h or not r then return end
+    if S.method == "Walk" then return walkTo(part, function() return S.farm end) end
+    h.PlatformStand = true
+    local lastPos = r.Position
+    local acc, start = 0, os.clock()
+    while S.farm do
+        local cur = hrp(); if not cur or not part.Parent then break end
+        local dir = part.Position - cur.Position
+        local dist = dir.Magnitude
+        if dist < 3.5 then break end
+        local dt = task.wait(0.02)
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * dt, dist)
+        acc = acc + dt
+        if acc >= 0.5 then
+            if (cur.Position - lastPos).Magnitude < 2 then
+                cur.CFrame = cur.CFrame + Vector3.new(0, 5, 0)
+            end
+            lastPos = cur.Position
+            acc = 0
+        end
+        if os.clock() - start > 6 then blacklist[part] = tick() + 20; break end
+    end
+    h.PlatformStand = false
+end
+
 local function farmLoop()
     while S.farm do
-        local coin = nearestCoin()
-        if coin then pcall(goTo, coin, function() return S.farm end); task.wait(S.delay)
-        else task.wait(0.4) end
+        local coin = pickSmart()
+        if coin then pcall(smartGo, coin); task.wait(S.delay)
+        else task.wait(0.3) end
     end
 end
 
@@ -406,7 +454,6 @@ local function buildUI()
         Player = Window:AddTab({ Title = tr("player"), Icon = "users" }),
         Config = Window:AddTab({ Title = tr("config"), Icon = "settings" }),
     }
-    Window:SelectTab(1)
 
     -- FARM
     local fg = Tabs.Farm:AddLeftGroupbox(tr("farm"))
@@ -490,6 +537,45 @@ task.spawn(function()
     end
 end)
 
+-- ================= BOTAO FLUTUANTE =================
+local function makeFloating()
+    local pgui = plr:WaitForChild("PlayerGui")
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "NyxFloaty"
+    sg.ResetOnSpawn = false
+    sg.IgnoreGuiInset = true
+    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    sg.DisplayOrder = 999
+    sg.Parent = pgui
+
+    local btn = Instance.new("TextButton")
+    btn.Name = "Toggle"
+    btn.Size = UDim2.new(0, 46, 0, 46)
+    btn.Position = UDim2.new(0, 18, 0.5, -23)
+    btn.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+    btn.Text = "N"
+    btn.TextColor3 = Color3.fromRGB(96, 205, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 20
+    btn.AutoButtonColor = false
+    btn.Active = true
+    btn.Draggable = true
+    btn.Parent = sg
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(96, 205, 255)
+    stroke.Thickness = 1.5
+    stroke.Transparency = 0.4
+    stroke.Parent = btn
+
+    btn.MouseButton1Click:Connect(function()
+        if Fluent and Fluent.GUI then
+            Fluent.GUI.Enabled = not Fluent.GUI.Enabled
+        end
+    end)
+end
+
 applyAntiKick()
+makeFloating()
 buildUI()
 log("Nyx Hub pronto")
