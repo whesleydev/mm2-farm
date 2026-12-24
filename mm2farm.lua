@@ -1,6 +1,6 @@
 --[[
     Nyx Hub | MM2 Mobile
-    loadstring(game:HttpGet("https://is.gd/rZO3GC"))()
+    loadstring(game:HttpGet("https://is.gd/yCxCCR"))()
 ]]
 
 local Players = game:GetService("Players")
