@@ -25,6 +25,7 @@ local S = {
     esp = false, noclip = false, autoNoclip = true,
     walkSpeed = 20, jumpPower = 50, fullbright = false,
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
+    markMurderer = false, markSheriff = false, markInnocent = false, markAll = false, espPlayers = false,
 }
 
 -- ================= TRANSLATIONS =================
@@ -323,6 +324,72 @@ RunService.Heartbeat:Connect(function()
     for part,o in pairs(espMap) do if not alive[part] or not part.Parent then o.hl:Destroy(); o.bg:Destroy(); espMap[part] = nil end end
 end)
 
+-- PLAYER MARKS + ESP
+local pvFolder = Instance.new("Folder"); pvFolder.Name = "NyxPlayerViz"; pvFolder.Parent = Workspace
+local pvMap = {}
+local ROLE_COLOR = {
+    ASSASSINO = Color3.fromRGB(255, 60, 60),
+    XERIFE    = Color3.fromRGB(60, 140, 255),
+    Inocente  = Color3.fromRGB(60, 220, 120),
+}
+RunService.Heartbeat:Connect(function()
+    local murderer, sheriff, any = rolesSnapshot()
+    local seen = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        seen[p] = true
+        local role
+        if murderer[p] then role = "ASSASSINO"
+        elseif sheriff[p] then role = "XERIFE"
+        elseif any then role = "Inocente"
+        else role = "?" end
+        local color = ROLE_COLOR[role] or Color3.fromRGB(200, 200, 200)
+
+        local mark = S.markAll
+            or (S.markMurderer and role == "ASSASSINO")
+            or (S.markSheriff and role == "XERIFE")
+            or (S.markInnocent and role == "Inocente")
+
+        local chr = p.Character
+        local root = chr and chr:FindFirstChild("HumanoidRootPart")
+        local needAny = (mark or S.espPlayers) and root ~= nil
+
+        if needAny then
+            local rec = pvMap[p]
+            if not rec then
+                local hl = Instance.new("Highlight")
+                hl.Parent = pvFolder
+                local bg = Instance.new("BillboardGui")
+                bg.Size = UDim2.new(0, 140, 0, 34); bg.AlwaysOnTop = true
+                bg.StudsOffset = Vector3.new(0, 3, 0); bg.Parent = pvFolder
+                local nameL = Instance.new("TextLabel")
+                nameL.Size = UDim2.new(1, 0, 0, 16); nameL.BackgroundTransparency = 1
+                nameL.Font = Enum.Font.GothamBold; nameL.TextSize = 13; nameL.TextColor3 = color
+                nameL.Parent = bg
+                local roleL = Instance.new("TextLabel")
+                roleL.Size = UDim2.new(1, 0, 0, 14); roleL.Position = UDim2.new(0, 0, 0, 16)
+                roleL.BackgroundTransparency = 1; roleL.Font = Enum.Font.Gotham; roleL.TextSize = 11
+                roleL.TextColor3 = color; roleL.Parent = bg
+                rec = {hl = hl, bg = bg, nameL = nameL, roleL = roleL}
+                pvMap[p] = rec
+            end
+            rec.hl.Adornee = mark and chr or nil
+            rec.hl.FillColor = color; rec.hl.FillTransparency = mark and 0.6 or 1
+            rec.hl.OutlineColor = color
+            rec.bg.Adornee = S.espPlayers and root or nil
+            local dist = root and math.floor((root.Position - (hrp() and hrp().Position or Vector3.zero)).Magnitude) or 0
+            rec.nameL.Text = p.Name .. "  [" .. dist .. "m]"
+            rec.roleL.Text = role
+            rec.nameL.TextColor3 = color
+        else
+            local rec = pvMap[p]
+            if rec then rec.hl:Destroy(); rec.bg:Destroy(); pvMap[p] = nil end
+        end
+    end
+    for p, rec in pairs(pvMap) do
+        if not seen[p] then rec.hl:Destroy(); rec.bg:Destroy(); pvMap[p] = nil end
+    end
+end)
+
 plr.Idled:Connect(function()
     if not S.antiAfk then return end
     VirtualUser:Button2Down(Vector2.new(0,0), workspace.CurrentCamera.CFrame); task.wait(1)
@@ -456,12 +523,12 @@ local function buildUI()
     }
 
     -- FARM
-    local fg = Tabs.Farm:AddLeftGroupbox(tr("farm"))
+    local fg = Tabs.Farm:AddSection(tr("farm"))
     fg:AddDropdown("Method", { Title = tr("method"), Values = {"Walk","Fly"}, Default = S.method }):OnChanged(function(v) S.method = v end)
     fg:AddSlider("Range", { Title = tr("range"), Min = 20, Max = 200, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
     fg:AddSlider("Delay", { Title = tr("delay"), Min = 0.05, Max = 1, Default = S.delay, Rounding = 2 }):OnChanged(function(v) S.delay = v end)
     fg:AddSlider("FlySpeed", { Title = tr("flyspeed"), Min = 30, Max = 200, Default = S.flySpeed, Rounding = 0 }):OnChanged(function(v) S.flySpeed = v end)
-    local fr = Tabs.Farm:AddRightGroupbox("+")
+    local fr = Tabs.Farm:AddSection("+")
     fr:AddToggle("AutoNoclip", { Title = tr("autonc"), Default = S.autoNoclip }):OnChanged(function(v) S.autoNoclip = v end)
     fr:AddToggle("ESP", { Title = tr("esp"), Default = S.esp }):OnChanged(function(v) S.esp = v end)
     fr:AddToggle("FlyCoins", { Title = tr("flycont"), Default = S.flyCoins }):OnChanged(function(v)
@@ -472,32 +539,38 @@ local function buildUI()
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
 
     -- MOV
-    local mg = Tabs.Mov:AddLeftGroupbox(tr("mov"))
+    local mg = Tabs.Mov:AddSection(tr("mov"))
     mg:AddSlider("WS", { Title = tr("walkspeed"), Min = 16, Max = 150, Default = S.walkSpeed, Rounding = 0 }):OnChanged(function(v) S.walkSpeed = v; local h = hum(); if h then h.WalkSpeed = v end end)
     mg:AddSlider("JP", { Title = tr("jump"), Min = 50, Max = 200, Default = S.jumpPower, Rounding = 0 }):OnChanged(function(v) S.jumpPower = v; local h = hum(); if h then h.JumpPower = v end end)
-    local mr = Tabs.Mov:AddRightGroupbox("+")
+    local mr = Tabs.Mov:AddSection("+")
     mr:AddToggle("Noclip", { Title = tr("noclip"), Default = S.noclip }):OnChanged(function(v) S.noclip = v end)
     mr:AddToggle("FB", { Title = tr("fullbright"), Default = S.fullbright }):OnChanged(function(v) S.fullbright = v; applyFullbright(v) end)
 
     -- ANTI
-    local ag = Tabs.Anti:AddLeftGroupbox(tr("anti"))
+    local ag = Tabs.Anti:AddSection(tr("anti"))
     ag:AddToggle("AntiAfk", { Title = tr("aafk"), Default = S.antiAfk }):OnChanged(function(v) S.antiAfk = v end)
     ag:AddToggle("AntiVoid", { Title = tr("avoid"), Default = S.antiVoid }):OnChanged(function(v) S.antiVoid = v end)
     ag:AddToggle("AntiKick", { Title = tr("akick"), Default = S.antiKick }):OnChanged(function(v) S.antiKick = v; if v then applyAntiKick() end end)
-    local ar = Tabs.Anti:AddRightGroupbox("+")
+    local ar = Tabs.Anti:AddSection("+")
     ar:AddToggle("AntiRag", { Title = tr("arag"), Default = S.antiRagdoll }):OnChanged(function(v) S.antiRagdoll = v end)
     ar:AddToggle("AntiFreeze", { Title = tr("afrz"), Default = S.antiFreeze }):OnChanged(function(v) S.antiFreeze = v end)
 
     -- PLAYER
-    local pg = Tabs.Player:AddLeftGroupbox(tr("plist"))
+    local pg = Tabs.Player:AddSection(tr("plist"))
     playerPara = pg:AddParagraph({ Title = tr("plist"), Content = "..." })
-    local pr = Tabs.Player:AddRightGroupbox("+")
+    pg:AddToggle("MMur", { Title = "Marcar Assassino", Default = S.markMurderer }):OnChanged(function(v) S.markMurderer = v end)
+    pg:AddToggle("MSher", { Title = "Marcar Xerife", Default = S.markSheriff }):OnChanged(function(v) S.markSheriff = v end)
+    pg:AddToggle("MInn", { Title = "Marcar Inocentes", Default = S.markInnocent }):OnChanged(function(v) S.markInnocent = v end)
+    pg:AddToggle("MAll", { Title = "Marcar Players (todos)", Default = S.markAll }):OnChanged(function(v) S.markAll = v end)
+    pg:AddToggle("EspP", { Title = "ESP Players (basica)", Default = S.espPlayers }):OnChanged(function(v) S.espPlayers = v end)
+    pg:AddButton({ Title = "Marcar Todos", Callback = function() S.markAll = true; S.markMurderer = true; S.markSheriff = true; S.markInnocent = true end })
+    local pr = Tabs.Player:AddSection("+")
     pr:AddButton({ Title = tr("refresh"), Callback = refreshPlayers })
     pr:AddButton({ Title = tr("reset"), Callback = function() local h = hum(); if h then h.Health = 0 end end })
     pr:AddButton({ Title = tr("rejoin"), Callback = function() TeleportService:Teleport(game.PlaceId, plr) end })
 
     -- CONFIG
-    local cg = Tabs.Config:AddLeftGroupbox(tr("config"))
+    local cg = Tabs.Config:AddSection(tr("config"))
     local themeNames = {}
     for _, n in ipairs(Fluent.Themes) do table.insert(themeNames, n) end
     cg:AddDropdown("Theme", { Title = tr("theme"), Values = themeNames, Default = S.theme }):OnChanged(function(v)
@@ -520,7 +593,7 @@ local function buildUI()
         applyScale()
     end)
 
-    local cr = Tabs.Config:AddRightGroupbox("+")
+    local cr = Tabs.Config:AddSection("+")
     cr:AddToggle("Acrylic", { Title = tr("acrylic"), Default = S.acrylic }):OnChanged(function(v)
         S.acrylic = v; pcall(function() Fluent:ToggleAcrylic(v) end)
     end)
