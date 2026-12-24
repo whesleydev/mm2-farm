@@ -1,5 +1,5 @@
 --[[
-    Nyx Hub | MM2 Mobile  (Fluent)
+    Nyx Hub | MM2 Mobile  (Fluent, single file)
     loadstring(game:HttpGet("https://is.gd/yCxCCR"))()
 ]]
 
@@ -17,103 +17,181 @@ local function hrp() local c = char(); return c and c:FindFirstChild("HumanoidRo
 local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
 local function log(m) print("[Nyx] " .. tostring(m)) end
 
--- ================= FLUENT =================
-local URLs = {
-    "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
-    "https://raw.githubusercontent.com/dawid-scripts/Fluent/master/main.lua",
-}
-local Fluent
-for _, u in ipairs(URLs) do
-    local ok, res = pcall(function() return loadstring(game:HttpGet(u))() end)
-    if ok and res then Fluent = res; break end
-end
-assert(Fluent, "Fluent nao carregou - verifique conexao")
-
-local Options = Fluent.Options
-local Window = Fluent:CreateWindow({
-    Title = "Nyx Hub",
-    SubTitle = "mm2 - mobile",
-    TabWidth = 150,
-    Size = UDim2.fromOffset(520, 340),
-    Acrylic = true,
-    Theme = "Dark",
-    MinimizeKey = Enum.KeyCode.LeftControl,
-})
-
-local Tabs = {
-    Farm   = Window:AddTab({ Title = "Farm",   Icon = "sprout" }),
-    Mov    = Window:AddTab({ Title = "Mov",    Icon = "move" }),
-    Anti   = Window:AddTab({ Title = "Anti",   Icon = "shield" }),
-    Player = Window:AddTab({ Title = "Player", Icon = "users" }),
-}
-
-Window:SelectTab(1)
-log("Fluent carregado")
-
 -- ================= STATE =================
 local S = {
-    farm = false,
-    flyCoins = false,
-    method = "Fly",
-    range = 60,
-    delay = 0.15,
-    flySpeed = 90,
-    esp = false,
-    noclip = false,
-    autoNoclip = true,
-    walkSpeed = 20,
-    jumpPower = 50,
-    fullbright = false,
-    antiAfk = true,
-    antiVoid = true,
-    antiKick = true,
-    antiRagdoll = true,
-    antiFreeze = true,
+    lang = "pt", theme = "Dark", scale = 0.9, acrylic = true,
+    farm = false, flyCoins = false, method = "Fly",
+    range = 60, delay = 0.15, flySpeed = 90,
+    esp = false, noclip = false, autoNoclip = true,
+    walkSpeed = 20, jumpPower = 50, fullbright = false,
+    antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
 }
 
--- ================= SAFE POSITION / ANTI VOID =================
+-- ================= TRANSLATIONS =================
+local T = {
+    pt = { farm="Farm", mov="Mov", anti="Anti", player="Player", config="Config",
+        method="Metodo", range="Range", delay="Delay", flyspeed="Velocidade voo",
+        autonc="Auto Noclip (farm)", esp="ESP Coin", flycont="Fly continuo", start="Iniciar Farm", stop="Parar Farm",
+        walkspeed="Velocidade", jump="Pulo", noclip="Noclip", fullbright="Fullbright",
+        aafk="Anti AFK", avoid="Anti Void", akick="Anti Kick", arag="Anti Ragdoll", afrz="Anti Freeze",
+        plist="Lista de players", refresh="Atualizar", reset="Resetar char", rejoin="Rejoin",
+        theme="Tema", language="Idioma", size="Tamanho", small="Pequeno", medium="Medio", large="Grande", acrylic="Acrylic" },
+    en = { farm="Farm", mov="Move", anti="Anti", player="Player", config="Config",
+        method="Method", range="Range", delay="Delay", flyspeed="Fly Speed",
+        autonc="Auto Noclip (farm)", esp="ESP Coin", flycont="Fly continuous", start="Start Farm", stop="Stop Farm",
+        walkspeed="Walk Speed", jump="Jump", noclip="Noclip", fullbright="Fullbright",
+        aafk="Anti AFK", avoid="Anti Void", akick="Anti Kick", arag="Anti Ragdoll", afrz="Anti Freeze",
+        plist="Player list", refresh="Refresh", reset="Reset char", rejoin="Rejoin",
+        theme="Theme", language="Language", size="Size", small="Small", medium="Medium", large="Large", acrylic="Acrylic" },
+    es = { farm="Farmeo", mov="Mov", anti="Anti", player="Jugador", config="Config",
+        method="Metodo", range="Rango", delay="Retraso", flyspeed="Vel. vuelo",
+        autonc="Auto Noclip (farm)", esp="ESP Moneda", flycont="Vuelo continuo", start="Iniciar", stop="Parar",
+        walkspeed="Velocidad", jump="Salto", noclip="Noclip", fullbright="Fullbright",
+        aafk="Anti AFK", avoid="Anti Vacio", akick="Anti Kick", arag="Anti Ragdoll", afrz="Anti Congelar",
+        plist="Jugadores", refresh="Actualizar", reset="Reiniciar", rejoin="Rejoin",
+        theme="Tema", language="Idioma", size="Tamano", small="Pequeno", medium="Medio", large="Grande", acrylic="Acrylic" },
+    fr = { farm="Farm", mov="Depl", anti="Anti", player="Joueur", config="Config",
+        method="Methode", range="Portee", delay="Delai", flyspeed="Vit. vol",
+        autonc="Auto Noclip (farm)", esp="ESP Piece", flycont="Vol continu", start="Demarrer", stop="Arreter",
+        walkspeed="Vitesse", jump="Saut", noclip="Noclip", fullbright="Fullbright",
+        aafk="Anti AFK", avoid="Anti Vide", akick="Anti Kick", arag="Anti Ragdoll", afrz="Anti Gel",
+        plist="Joueurs", refresh="Actualiser", reset="Reset", rejoin="Rejoin",
+        theme="Theme", language="Langue", size="Taille", small="Petit", medium="Moyen", large="Grand", acrylic="Acrylic" },
+    de = { farm="Farm", mov="Beweg", anti="Anti", player="Spieler", config="Config",
+        method="Methode", range="Reichweite", delay="Verzogerung", flyspeed="Fluggeschw.",
+        autonc="Auto Noclip (farm)", esp="ESP Munze", flycont="Dauerflug", start="Start", stop="Stop",
+        walkspeed="Geschw.", jump="Sprung", noclip="Noclip", fullbright="Fullbright",
+        aafk="Anti AFK", avoid="Anti Leere", akick="Anti Kick", arag="Anti Ragdoll", afrz="Anti Frost",
+        plist="Spieler", refresh="Aktualisieren", reset="Reset", rejoin="Rejoin",
+        theme="Thema", language="Sprache", size="Grosse", small="Klein", medium="Mittel", large="Gross", acrylic="Acrylic" },
+    it = { farm="Farm", mov="Mov", anti="Anti", player="Giocatore", config="Config",
+        method="Metodo", range="Raggio", delay="Ritardo", flyspeed="Vel. volo",
+        autonc="Auto Noclip (farm)", esp="ESP Moneta", flycont="Volo continuo", start="Avvia", stop="Ferma",
+        walkspeed="Velocita", jump="Salto", noclip="Noclip", fullbright="Fullbright",
+        aafk="Anti AFK", avoid="Anti Vuoto", akick="Anti Kick", arag="Anti Ragdoll", afrz="Anti Blocco",
+        plist="Giocatori", refresh="Aggiorna", reset="Reset", rejoin="Rejoin",
+        theme="Tema", language="Lingua", size="Dimensione", small="Piccolo", medium="Medio", large="Grande", acrylic="Acrylic" },
+    ru = { farm="Фарм", mov="Движ", anti="Защита", player="Игроки", config="Настройки",
+        method="Метод", range="Радиус", delay="Задержка", flyspeed="Скор. полёта",
+        autonc="Авто Noclip", esp="ESP монет", flycont="Полёт", start="Старт", stop="Стоп",
+        walkspeed="Скорость", jump="Прыжок", noclip="Noclip", fullbright="Fullbright",
+        aafk="Анти AFK", avoid="Анти пустота", akick="Анти кик", arag="Анти рэгдолл", afrz="Анти заморозка",
+        plist="Список игроков", refresh="Обновить", reset="Сброс", rejoin="Перезайти",
+        theme="Тема", language="Язык", size="Размер", small="Малый", medium="Средний", large="Большой", acrylic="Акрилик" },
+    ja = { farm="ファーム", mov="移動", anti="防御", player="プレイヤー", config="設定",
+        method="方法", range="範囲", delay="遅延", flyspeed="飛行速度",
+        autonc="自動Noclip", esp="コインESP", flycont="連続飛行", start="開始", stop="停止",
+        walkspeed="速度", jump="ジャンプ", noclip="Noclip", fullbright="全輝度",
+        aafk="AFK防止", avoid="奈落防止", akick="キック防止", arag="ラグドール防止", afrz="凍結防止",
+        plist="プレイヤー一覧", refresh="更新", reset="リセット", rejoin="再参加",
+        theme="テーマ", language="言語", size="サイズ", small="小", medium="中", large="大", acrylic="アクリル" },
+    zh = { farm="刷取", mov="移动", anti="防", player="玩家", config="设置",
+        method="方式", range="范围", delay="延迟", flyspeed="飞行速度",
+        autonc="自动穿墙", esp="金币透视", flycont="连续飞行", start="开始", stop="停止",
+        walkspeed="速度", jump="跳跃", noclip="穿墙", fullbright="全亮",
+        aafk="防挂机", avoid="防虚空", akick="防踢", arag="防布娃娃", afrz="防冻结",
+        plist="玩家列表", refresh="刷新", reset="重置", rejoin="重进",
+        theme="主题", language="语言", size="大小", small="小", medium="中", large="大", acrylic="亚克力" },
+    ar = { farm="زراعة", mov="حركة", anti="حماية", player="لاعبون", config="إعدادات",
+        method="طريقة", range="مدى", delay="تأخير", flyspeed="سرعة الطيران",
+        autonc="اختراق تلقائي", esp="رؤية العملات", flycont="طيران مستمر", start="بدء", stop="إيقاف",
+        walkspeed="سرعة", jump="قفز", noclip="اختراق", fullbright="إضاءة",
+        aafk="ضد الخمول", avoid="ضد الفراغ", akick="ضد الطرد", arag="ضد السقوط", afrz="ضد التجمد",
+        plist="قائمة اللاعبين", refresh="تحديث", reset="إعادة", rejoin="دخول",
+        theme="المظهر", language="اللغة", size="الحجم", small="صغير", medium="متوسط", large="كبير", acrylic="زجاجي" },
+}
+local function tr(k) local l = T[S.lang]; return (l and l[k]) or T.en[k] or k end
+
+local LANGS = {
+    {k="pt", n="Portugues"}, {k="en", n="English"}, {k="es", n="Espanol"},
+    {k="fr", n="Francais"}, {k="de", n="Deutsch"}, {k="it", n="Italiano"},
+    {k="ru", n="Russkiy"}, {k="ja", n="Nihongo"}, {k="zh", n="Zhongwen"},
+    {k="ar", n="Arabi"},
+}
+
+-- ================= THEME INJECTION =================
+local BUILTIN = {"Dark","Darker","Light","Aqua","Amethyst","Rose"}
+local CUSTOM_THEMES = {
+    {name="Crimson", accent=Color3.fromRGB(255,77,77)},
+    {name="Emerald", accent=Color3.fromRGB(61,220,132)},
+    {name="Ocean",   accent=Color3.fromRGB(47,128,237)},
+    {name="Amber",   accent=Color3.fromRGB(255,176,32)},
+    {name="Magenta", accent=Color3.fromRGB(224,64,251)},
+    {name="Teal",    accent=Color3.fromRGB(0,191,165)},
+    {name="Indigo",  accent=Color3.fromRGB(92,107,192)},
+    {name="Lime",    accent=Color3.fromRGB(198,255,0)},
+    {name="Slate",   accent=Color3.fromRGB(144,164,174)},
+}
+
+local function upvals(f)
+    local t = {}
+    if not (debug and debug.getupvalue) then return t end
+    local i = 1
+    while true do
+        local n, v = debug.getupvalue(f, i)
+        if not n then break end
+        t[#t+1] = {n, v}
+        i = i + 1
+    end
+    return t
+end
+
+local function injectThemes(Fluent)
+    local ok = pcall(function()
+        local creator
+        for _, uv in ipairs(upvals(Fluent.SetTheme)) do
+            if type(uv[2]) == "table" and type(uv[2].GetThemeProperty) == "function" then creator = uv[2] end
+        end
+        assert(creator, "creator")
+        local themes
+        for _, uv in ipairs(upvals(creator.GetThemeProperty)) do
+            if type(uv[2]) == "table" and uv[2].Names then themes = uv[2] end
+        end
+        assert(themes, "themes")
+        local base = themes.Dark
+        for _, def in ipairs(CUSTOM_THEMES) do
+            if not themes[def.name] then
+                local t = {}
+                for k, v in pairs(base) do t[k] = v end
+                t.Name = def.name
+                t.Accent = def.accent
+                t.SliderRail = def.accent
+                t.ToggleToggled = def.accent
+                t.Tab = def.accent
+                themes[def.name] = t
+                table.insert(themes.Names, def.name)
+            end
+        end
+    end)
+    return ok
+end
+
+-- ================= LOGIC (once) =================
 local lastSafe = nil
 local function updateSafe()
     local r = hrp(); local h = hum()
-    if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then
-        lastSafe = r.CFrame
-    end
+    if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then lastSafe = r.CFrame end
 end
-
 local function rescueVoid()
-    local r = hrp()
-    if not r then return end
-    local floorY = lastSafe and lastSafe.Position.Y or 0
-    if r.Position.Y < floorY - 35 or r.Position.Y < -40 then
-        if lastSafe then
-            r.CFrame = lastSafe + Vector3.new(0, 3, 0)
-        else
-            local sp = Workspace:FindFirstChildOfClass("SpawnLocation")
-            if sp then r.CFrame = sp.CFrame + Vector3.new(0, 5, 0) end
-        end
+    local r = hrp(); if not r then return end
+    local fy = lastSafe and lastSafe.Position.Y or 0
+    if r.Position.Y < fy - 35 or r.Position.Y < -40 then
+        if lastSafe then r.CFrame = lastSafe + Vector3.new(0, 3, 0)
+        else local sp = Workspace:FindFirstChildOfClass("SpawnLocation"); if sp then r.CFrame = sp.CFrame + Vector3.new(0,5,0) end end
         local h = hum(); if h then h:ChangeState(Enum.HumanoidStateType.GettingUp) end
     end
 end
+RunService.Heartbeat:Connect(function() updateSafe(); if S.antiVoid then rescueVoid() end end)
 
-RunService.Heartbeat:Connect(function()
-    updateSafe()
-    if S.antiVoid then rescueVoid() end
-end)
-
--- respawn reset
 plr.CharacterAdded:Connect(function(c)
-    lastSafe = nil
-    task.wait(1)
-    local h = c:FindFirstChildOfClass("Humanoid")
-    if h then h.WalkSpeed = S.walkSpeed; h.JumpPower = S.jumpPower end
+    lastSafe = nil; task.wait(1)
+    local h = c:FindFirstChildOfClass("Humanoid"); if h then h.WalkSpeed = S.walkSpeed; h.JumpPower = S.jumpPower end
 end)
 
--- ================= NOCLIP (100%) =================
 RunService.Stepped:Connect(function()
     local active = S.noclip or (S.autoNoclip and (S.farm or S.flyCoins))
     if not active then return end
-    local c = char()
-    if not c then return end
+    local c = char(); if not c then return end
     for _, p in ipairs(c:GetDescendants()) do
         if p:IsA("BasePart") then
             if p.CanCollide then p.CanCollide = false end
@@ -122,89 +200,59 @@ RunService.Stepped:Connect(function()
     end
 end)
 
--- ================= MOVIMENTO REGRADO =================
--- voo em linha reta via CFrame: nao respeita parede, sem balancar pra cima/baixo
 local function flyTo(part, keepGoing)
-    local h = hum(); local r = hrp()
-    if not h or not r then return end
+    local h = hum(); local r = hrp(); if not h or not r then return end
     h.PlatformStand = true
-    local speed = S.flySpeed
     while keepGoing() do
-        local cur = hrp()
-        if not cur or not part.Parent then break end
+        local cur = hrp(); if not cur or not part.Parent then break end
         local dir = part.Position - cur.Position
         local dist = dir.Magnitude
         if dist < 3 then break end
         local dt = task.wait(0.02)
-        cur.CFrame = cur.CFrame + dir.Unit * math.min(speed * dt, dist)
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * dt, dist)
     end
     if h then h.PlatformStand = false end
 end
 
 local function walkTo(part, keepGoing)
-    local h = hum()
-    if not h then return end
+    local h = hum(); if not h then return end
     h:MoveTo(part.Position)
     while keepGoing() do
-        local r = hrp()
-        if not r or not part.Parent then break end
+        local r = hrp(); if not r or not part.Parent then break end
         if (r.Position - part.Position).Magnitude < 4 then break end
         task.wait(0.1)
     end
 end
 
--- ================= COINS =================
 local function getCoins()
-    local list = {}
-    local r = hrp()
-    if not r then return list end
+    local list = {}; local r = hrp(); if not r then return list end
     for _, obj in ipairs(Workspace:GetDescendants()) do
         if obj:IsA("BasePart") and obj.Name:lower():find("coin") then
             local d = (obj.Position - r.Position).Magnitude
             if d <= S.range then table.insert(list, {part = obj, dist = d}) end
         end
     end
-    table.sort(list, function(a, b) return a.dist < b.dist end)
+    table.sort(list, function(a,b) return a.dist < b.dist end)
     return list
 end
-
-local function nearestCoin()
-    local l = getCoins()
-    return l[1] and l[1].part or nil
-end
-
+local function nearestCoin() local l = getCoins(); return l[1] and l[1].part or nil end
 local function goTo(part, keepGoing)
-    if S.method == "Walk" then
-        walkTo(part, keepGoing)
-    else
-        flyTo(part, keepGoing)
-    end
+    if S.method == "Walk" then walkTo(part, keepGoing) else flyTo(part, keepGoing) end
 end
-
 local function farmLoop()
     while S.farm do
         local coin = nearestCoin()
-        if coin then
-            pcall(goTo, coin, function() return S.farm end)
-            task.wait(S.delay)
-        else
-            task.wait(0.4)
-        end
+        if coin then pcall(goTo, coin, function() return S.farm end); task.wait(S.delay)
+        else task.wait(0.4) end
     end
 end
 
--- ================= ESP =================
-local espFolder = Instance.new("Folder")
-espFolder.Name = "NyxESP"
-espFolder.Parent = Workspace
+-- ESP
+local espFolder = Instance.new("Folder"); espFolder.Name = "NyxESP"; espFolder.Parent = Workspace
 local espMap = {}
-
 RunService.Heartbeat:Connect(function()
     if not S.esp then
-        if next(espMap) then
-            for _, o in pairs(espMap) do o.hl:Destroy(); o.bg:Destroy() end
-            espMap = {}
-        end
+        if next(espMap) then for _,o in pairs(espMap) do o.hl:Destroy(); o.bg:Destroy() end espMap = {} end
         return
     end
     local alive = {}
@@ -213,44 +261,26 @@ RunService.Heartbeat:Connect(function()
             alive[obj] = true
             if not espMap[obj] then
                 local hl = Instance.new("Highlight")
-                hl.FillColor = Color3.fromRGB(255, 210, 60)
-                hl.FillTransparency = 0.55
-                hl.OutlineColor = Color3.fromRGB(255, 240, 150)
-                hl.Adornee = obj
-                hl.Parent = espFolder
+                hl.FillColor = Color3.fromRGB(255,210,60); hl.FillTransparency = 0.55
+                hl.OutlineColor = Color3.fromRGB(255,240,150); hl.Adornee = obj; hl.Parent = espFolder
                 local bg = Instance.new("BillboardGui")
-                bg.Size = UDim2.new(0, 60, 0, 20)
-                bg.AlwaysOnTop = true
-                bg.Adornee = obj
-                bg.Parent = espFolder
+                bg.Size = UDim2.new(0,60,0,20); bg.AlwaysOnTop = true; bg.Adornee = obj; bg.Parent = espFolder
                 local tl = Instance.new("TextLabel")
-                tl.Size = UDim2.new(1, 0, 1, 0)
-                tl.BackgroundTransparency = 1
-                tl.Text = "coin"
-                tl.TextColor3 = Color3.fromRGB(255, 230, 120)
-                tl.Font = Enum.Font.GothamBold
-                tl.TextSize = 11
-                tl.Parent = bg
+                tl.Size = UDim2.new(1,0,1,0); tl.BackgroundTransparency = 1; tl.Text = "coin"
+                tl.TextColor3 = Color3.fromRGB(255,230,120); tl.Font = Enum.Font.GothamBold; tl.TextSize = 11; tl.Parent = bg
                 espMap[obj] = {hl = hl, bg = bg}
             end
         end
     end
-    for part, o in pairs(espMap) do
-        if not alive[part] or not part.Parent then
-            o.hl:Destroy(); o.bg:Destroy(); espMap[part] = nil
-        end
-    end
+    for part,o in pairs(espMap) do if not alive[part] or not part.Parent then o.hl:Destroy(); o.bg:Destroy(); espMap[part] = nil end end
 end)
 
--- ================= ANTI AFK =================
 plr.Idled:Connect(function()
     if not S.antiAfk then return end
-    VirtualUser:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
-    task.wait(1)
-    VirtualUser:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+    VirtualUser:Button2Down(Vector2.new(0,0), workspace.CurrentCamera.CFrame); task.wait(1)
+    VirtualUser:Button2Up(Vector2.new(0,0), workspace.CurrentCamera.CFrame)
 end)
 
--- ================= ANTI RAGDOLL / FREEZE =================
 task.spawn(function()
     while task.wait(0.3) do
         local h = hum()
@@ -262,19 +292,14 @@ task.spawn(function()
                 end
                 pcall(function() h.PlatformStand = false end)
             end
-            if S.antiFreeze and h.WalkSpeed == 0 and not S.flyCoins and not S.farm then
-                h.WalkSpeed = S.walkSpeed
-            end
+            if S.antiFreeze and h.WalkSpeed == 0 and not S.flyCoins and not S.farm then h.WalkSpeed = S.walkSpeed end
         end
     end
 end)
 
--- ================= ANTI KICK =================
 local function applyAntiKick()
     pcall(function()
-        local mt = getrawmetatable(game)
-        setreadonly(mt, false)
-        local old = mt.__namecall
+        local mt = getrawmetatable(game); setreadonly(mt, false); local old = mt.__namecall
         mt.__namecall = newcclosure(function(self, ...)
             if getnamecallmethod() == "Kick" and self == plr then return end
             return old(self, ...)
@@ -283,204 +308,188 @@ local function applyAntiKick()
     end)
 end
 
--- ================= FULLBRIGHT =================
 local function applyFullbright(on)
     if on then
-        Lighting.Brightness = 3
-        Lighting.ClockTime = 14
-        Lighting.GlobalShadows = false
-        Lighting.FogEnd = 100000
+        Lighting.Brightness = 3; Lighting.ClockTime = 14; Lighting.GlobalShadows = false; Lighting.FogEnd = 100000
     else
-        Lighting.Brightness = 2
-        Lighting.GlobalShadows = true
+        Lighting.Brightness = 2; Lighting.GlobalShadows = true
     end
 end
 
--- ================= ROLE DETECTION =================
+-- roles
 local function toolHas(p, kws)
-    local c = p.Character
-    local bp = p:FindFirstChild("Backpack")
-    local containers = {}
-    if c then table.insert(containers, c) end
-    if bp then table.insert(containers, bp) end
-    for _, cont in ipairs(containers) do
+    local c = p.Character; local bp = p:FindFirstChild("Backpack")
+    local list = {}; if c then table.insert(list, c) end; if bp then table.insert(list, bp) end
+    for _, cont in ipairs(list) do
         for _, t in ipairs(cont:GetChildren()) do
             if t:IsA("Tool") then
                 local n = t.Name:lower()
-                for _, kw in ipairs(kws) do
-                    if n:find(kw) then return true end
-                end
+                for _, kw in ipairs(kws) do if n:find(kw) then return true end end
             end
         end
     end
     return false
 end
-
 local function rolesSnapshot()
-    local murderer, sheriff = {}, {}
-    local anyWeapon = false
+    local murderer, sheriff, any = {}, {}, false
     for _, p in ipairs(Players:GetPlayers()) do
-        if toolHas(p, {"knife"}) then murderer[p] = true; anyWeapon = true end
-        if toolHas(p, {"gun", "revolver", "pistol"}) then sheriff[p] = true; anyWeapon = true end
+        if toolHas(p, {"knife"}) then murderer[p] = true; any = true end
+        if toolHas(p, {"gun","revolver","pistol"}) then sheriff[p] = true; any = true end
     end
-    return murderer, sheriff, anyWeapon
-end
-
-local function roleOf(p, murderer, sheriff, anyWeapon)
-    if murderer[p] then return "ASSASSINO" end
-    if sheriff[p] then return "XERIFE" end
-    if anyWeapon then return "Inocente" end
-    return "?"
+    return murderer, sheriff, any
 end
 
 -- ================= UI BUILD =================
--- FARM
-local farmGroup = Tabs.Farm:AddLeftGroupbox("Farm")
-farmGroup:AddDropdown("Method", {
-    Title = "Metodo",
-    Values = {"Fly", "Walk"},
-    Default = "Fly",
-}):OnChanged(function(v) S.method = v end)
+local Fluent, Window, Tabs, playerPara
 
-farmGroup:AddSlider("Range", {
-    Title = "Range (raio)",
-    Min = 20, Max = 200, Default = 60, Rounding = 0,
-}):OnChanged(function(v) S.range = v end)
-
-farmGroup:AddSlider("Delay", {
-    Title = "Delay",
-    Min = 0.05, Max = 1, Default = 0.15, Rounding = 2,
-}):OnChanged(function(v) S.delay = v end)
-
-farmGroup:AddSlider("FlySpeed", {
-    Title = "Fly Speed",
-    Min = 30, Max = 200, Default = 90, Rounding = 0,
-}):OnChanged(function(v) S.flySpeed = v end)
-
-local farmRight = Tabs.Farm:AddRightGroupbox("Acoes")
-farmRight:AddToggle("AutoNoclip", {
-    Title = "Auto Noclip (no farm)",
-    Default = true,
-}):OnChanged(function(v) S.autoNoclip = v end)
-
-farmRight:AddToggle("ESP", {
-    Title = "ESP Coin",
-    Default = false,
-}):OnChanged(function(v) S.esp = v end)
-
-farmRight:AddToggle("FlyCoins", {
-    Title = "Fly continuo",
-    Default = false,
-}):OnChanged(function(v)
-    S.flyCoins = v
-    if v then
-        task.spawn(function()
-            while S.flyCoins do
-                local c = nearestCoin()
-                if c then flyTo(c, function() return S.flyCoins end) end
-                task.wait(0.1)
-            end
-        end)
+local function loadFluent()
+    local urls = {
+        "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
+        "https://raw.githubusercontent.com/dawid-scripts/Fluent/master/main.lua",
+    }
+    local f
+    for _, u in ipairs(urls) do
+        local ok, res = pcall(function() return loadstring(game:HttpGet(u))() end)
+        if ok and res then f = res; break end
     end
-end)
+    assert(f, "Fluent nao carregou")
+    return f
+end
 
-farmRight:AddButton({
-    Title = "Start Farm",
-    Callback = function()
-        if S.farm then return end
-        S.farm = true
-        log("farm iniciado (" .. S.method .. ")")
-        task.spawn(farmLoop)
-    end,
-})
-farmRight:AddButton({
-    Title = "Stop Farm",
-    Callback = function()
-        S.farm = false
-        log("farm parado")
-    end,
-})
-
--- MOV
-local movGroup = Tabs.Mov:AddLeftGroupbox("Movimento")
-movGroup:AddSlider("WalkSpeed", {
-    Title = "Walk Speed",
-    Min = 16, Max = 150, Default = 20, Rounding = 0,
-}):OnChanged(function(v)
-    S.walkSpeed = v
-    local h = hum(); if h then h.WalkSpeed = v end
-end)
-movGroup:AddSlider("JumpPower", {
-    Title = "Jump Power",
-    Min = 50, Max = 200, Default = 50, Rounding = 0,
-}):OnChanged(function(v)
-    S.jumpPower = v
-    local h = hum(); if h then h.JumpPower = v end
-end)
-
-local movRight = Tabs.Mov:AddRightGroupbox("Util")
-movRight:AddToggle("Noclip", {
-    Title = "Noclip (atravessar)",
-    Default = false,
-}):OnChanged(function(v) S.noclip = v end)
-movRight:AddToggle("Fullbright", {
-    Title = "Fullbright",
-    Default = false,
-}):OnChanged(function(v) S.fullbright = v; applyFullbright(v) end)
-
--- ANTI
-local antiGroup = Tabs.Anti:AddLeftGroupbox("Anti")
-antiGroup:AddToggle("AntiAfk", { Title = "Anti AFK", Default = true }):OnChanged(function(v) S.antiAfk = v end)
-antiGroup:AddToggle("AntiVoid", { Title = "Anti Void", Default = true }):OnChanged(function(v) S.antiVoid = v end)
-antiGroup:AddToggle("AntiKick", { Title = "Anti Kick", Default = true }):OnChanged(function(v)
-    S.antiKick = v; if v then applyAntiKick() end
-end)
-
-local antiRight = Tabs.Anti:AddRightGroupbox("Anti 2")
-antiRight:AddToggle("AntiRagdoll", { Title = "Anti Ragdoll", Default = true }):OnChanged(function(v) S.antiRagdoll = v end)
-antiRight:AddToggle("AntiFreeze", { Title = "Anti Freeze", Default = true }):OnChanged(function(v) S.antiFreeze = v end)
-
--- PLAYER
-local playerGroup = Tabs.Player:AddLeftGroupbox("Players")
-local playerPara = playerGroup:AddParagraph({
-    Title = "Lista",
-    Content = "aguardando...",
-})
-
-local function buildPlayerText()
-    local murderer, sheriff, anyWeapon = rolesSnapshot()
-    local lines = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        local role = roleOf(p, murderer, sheriff, anyWeapon)
-        local tag = (p == plr) and " (voce)" or ""
-        table.insert(lines, p.Name .. tag .. "  ->  " .. role)
+local function applyScale()
+    if not Window then return end
+    local root = Window.Root or Window.Frame or Window.Main
+    if root then
+        local us = root:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", root)
+        us.Scale = S.scale
     end
-    return table.concat(lines, "\n")
 end
 
 local function refreshPlayers()
-    local txt = buildPlayerText()
+    if not playerPara then return end
+    local murderer, sheriff, any = rolesSnapshot()
+    local lines = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        local role
+        if murderer[p] then role = "ASSASSINO"
+        elseif sheriff[p] then role = "XERIFE"
+        elseif any then role = "Inocente"
+        else role = "?" end
+        local tag = (p == plr) and " (voce)" or ""
+        table.insert(lines, p.Name .. tag .. "  ->  " .. role)
+    end
+    local txt = table.concat(lines, "\n")
     pcall(function() playerPara:SetDesc(txt) end)
     pcall(function() playerPara:SetValue(txt) end)
 end
 
-local playerRight = Tabs.Player:AddRightGroupbox("Acoes")
-playerRight:AddButton({ Title = "Atualizar Lista", Callback = refreshPlayers })
-playerRight:AddButton({
-    Title = "Reset Character",
-    Callback = function() local h = hum(); if h then h.Health = 0 end end,
-})
-playerRight:AddButton({
-    Title = "Rejoin",
-    Callback = function() TeleportService:Teleport(game.PlaceId, plr) end,
-})
+local function destroyUI()
+    if Fluent then pcall(function() Fluent:Destroy() end) end
+    Window, Tabs, playerPara = nil, nil, nil
+    Fluent = nil
+end
 
+local function buildUI()
+    Fluent = loadFluent()
+    injectThemes(Fluent)
+
+    Window = Fluent:CreateWindow({
+        Title = "Nyx Hub", SubTitle = "mm2 - mobile",
+        TabWidth = 150, Size = UDim2.fromOffset(520, 350),
+        Acrylic = S.acrylic, Theme = S.theme, MinimizeKey = Enum.KeyCode.LeftControl,
+    })
+
+    Tabs = {
+        Farm   = Window:AddTab({ Title = tr("farm"),   Icon = "sprout" }),
+        Mov    = Window:AddTab({ Title = tr("mov"),    Icon = "move" }),
+        Anti   = Window:AddTab({ Title = tr("anti"),   Icon = "shield" }),
+        Player = Window:AddTab({ Title = tr("player"), Icon = "users" }),
+        Config = Window:AddTab({ Title = tr("config"), Icon = "settings" }),
+    }
+    Window:SelectTab(1)
+
+    -- FARM
+    local fg = Tabs.Farm:AddLeftGroupbox(tr("farm"))
+    fg:AddDropdown("Method", { Title = tr("method"), Values = {"Walk","Fly"}, Default = S.method }):OnChanged(function(v) S.method = v end)
+    fg:AddSlider("Range", { Title = tr("range"), Min = 20, Max = 200, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
+    fg:AddSlider("Delay", { Title = tr("delay"), Min = 0.05, Max = 1, Default = S.delay, Rounding = 2 }):OnChanged(function(v) S.delay = v end)
+    fg:AddSlider("FlySpeed", { Title = tr("flyspeed"), Min = 30, Max = 200, Default = S.flySpeed, Rounding = 0 }):OnChanged(function(v) S.flySpeed = v end)
+    local fr = Tabs.Farm:AddRightGroupbox("+")
+    fr:AddToggle("AutoNoclip", { Title = tr("autonc"), Default = S.autoNoclip }):OnChanged(function(v) S.autoNoclip = v end)
+    fr:AddToggle("ESP", { Title = tr("esp"), Default = S.esp }):OnChanged(function(v) S.esp = v end)
+    fr:AddToggle("FlyCoins", { Title = tr("flycont"), Default = S.flyCoins }):OnChanged(function(v)
+        S.flyCoins = v
+        if v then task.spawn(function() while S.flyCoins do local c = nearestCoin(); if c then flyTo(c, function() return S.flyCoins end) end; task.wait(0.1) end end) end
+    end)
+    fr:AddButton({ Title = tr("start"), Callback = function() if S.farm then return end S.farm = true; log("farm on"); task.spawn(farmLoop) end })
+    fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
+
+    -- MOV
+    local mg = Tabs.Mov:AddLeftGroupbox(tr("mov"))
+    mg:AddSlider("WS", { Title = tr("walkspeed"), Min = 16, Max = 150, Default = S.walkSpeed, Rounding = 0 }):OnChanged(function(v) S.walkSpeed = v; local h = hum(); if h then h.WalkSpeed = v end end)
+    mg:AddSlider("JP", { Title = tr("jump"), Min = 50, Max = 200, Default = S.jumpPower, Rounding = 0 }):OnChanged(function(v) S.jumpPower = v; local h = hum(); if h then h.JumpPower = v end end)
+    local mr = Tabs.Mov:AddRightGroupbox("+")
+    mr:AddToggle("Noclip", { Title = tr("noclip"), Default = S.noclip }):OnChanged(function(v) S.noclip = v end)
+    mr:AddToggle("FB", { Title = tr("fullbright"), Default = S.fullbright }):OnChanged(function(v) S.fullbright = v; applyFullbright(v) end)
+
+    -- ANTI
+    local ag = Tabs.Anti:AddLeftGroupbox(tr("anti"))
+    ag:AddToggle("AntiAfk", { Title = tr("aafk"), Default = S.antiAfk }):OnChanged(function(v) S.antiAfk = v end)
+    ag:AddToggle("AntiVoid", { Title = tr("avoid"), Default = S.antiVoid }):OnChanged(function(v) S.antiVoid = v end)
+    ag:AddToggle("AntiKick", { Title = tr("akick"), Default = S.antiKick }):OnChanged(function(v) S.antiKick = v; if v then applyAntiKick() end end)
+    local ar = Tabs.Anti:AddRightGroupbox("+")
+    ar:AddToggle("AntiRag", { Title = tr("arag"), Default = S.antiRagdoll }):OnChanged(function(v) S.antiRagdoll = v end)
+    ar:AddToggle("AntiFreeze", { Title = tr("afrz"), Default = S.antiFreeze }):OnChanged(function(v) S.antiFreeze = v end)
+
+    -- PLAYER
+    local pg = Tabs.Player:AddLeftGroupbox(tr("plist"))
+    playerPara = pg:AddParagraph({ Title = tr("plist"), Content = "..." })
+    local pr = Tabs.Player:AddRightGroupbox("+")
+    pr:AddButton({ Title = tr("refresh"), Callback = refreshPlayers })
+    pr:AddButton({ Title = tr("reset"), Callback = function() local h = hum(); if h then h.Health = 0 end end })
+    pr:AddButton({ Title = tr("rejoin"), Callback = function() TeleportService:Teleport(game.PlaceId, plr) end })
+
+    -- CONFIG
+    local cg = Tabs.Config:AddLeftGroupbox(tr("config"))
+    local themeNames = {}
+    for _, n in ipairs(Fluent.Themes) do table.insert(themeNames, n) end
+    cg:AddDropdown("Theme", { Title = tr("theme"), Values = themeNames, Default = S.theme }):OnChanged(function(v)
+        S.theme = v; pcall(function() Fluent:SetTheme(v) end)
+    end)
+
+    local langNames, langMap = {}, {}
+    for _, l in ipairs(LANGS) do table.insert(langNames, l.n); langMap[l.n] = l.k end
+    cg:AddDropdown("Lang", { Title = tr("language"), Values = langNames, Default = "Portugues" }):OnChanged(function(v)
+        local code = langMap[v]
+        if code and code ~= S.lang then
+            S.lang = code
+            task.defer(function() destroyUI(); task.wait(0.3); buildUI() end)
+        end
+    end)
+
+    local sizeNames = { tr("small"), tr("medium"), tr("large") }
+    cg:AddDropdown("Size", { Title = tr("size"), Values = sizeNames, Default = tr("medium") }):OnChanged(function(v)
+        if v == tr("small") then S.scale = 0.8 elseif v == tr("large") then S.scale = 1.1 else S.scale = 0.95 end
+        applyScale()
+    end)
+
+    local cr = Tabs.Config:AddRightGroupbox("+")
+    cr:AddToggle("Acrylic", { Title = tr("acrylic"), Default = S.acrylic }):OnChanged(function(v)
+        S.acrylic = v; pcall(function() Fluent:ToggleAcrylic(v) end)
+    end)
+    cr:AddButton({ Title = "Fechar / Close", Callback = function() pcall(function() Fluent:Destroy() end) end })
+
+    applyScale()
+    task.defer(function() refreshPlayers() end)
+end
+
+-- loops for player refresh independent of rebuild
 task.spawn(function()
     while task.wait(2) do
-        if Tabs.Player and playerPara then refreshPlayers() end
+        if playerPara then pcall(refreshPlayers) end
     end
 end)
 
--- anti-kick default on
 applyAntiKick()
+buildUI()
 log("Nyx Hub pronto")
