@@ -22,8 +22,8 @@ local rolesSnapshot
 local S = {
     lang = "pt", theme = "Dark", scale = 0.9, acrylic = true,
     farm = false, flyCoins = false, method = "Fly",
-    range = 60, delay = 0.15, flySpeed = 90,
-    esp = false, noclip = false, autoNoclip = true,
+    range = 60, delay = 0.15, flySpeed = 90, collectRadius = 12,
+    esp = false, noclip = true, autoNoclip = true,
     walkSpeed = 20, jumpPower = 50, fullbright = false,
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false, espPlayers = false,
@@ -253,16 +253,47 @@ local function walkTo(part, keepGoing)
     end
 end
 
+-- cache de moedas (evita varrer Workspace toda hora -> sem lag)
+local coins = {}
+local function trackCoin(o)
+    if o:IsA("BasePart") and o.Name:lower():find("coin") then coins[o] = true end
+end
+for _, o in ipairs(Workspace:GetDescendants()) do trackCoin(o) end
+Workspace.DescendantAdded:Connect(trackCoin)
+
 local function getCoins()
     local list = {}; local r = hrp(); if not r then return list end
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("BasePart") and obj.Name:lower():find("coin") then
-            local d = (obj.Position - r.Position).Magnitude
-            if d <= S.range then table.insert(list, {part = obj, dist = d}) end
+    for part in pairs(coins) do
+        if part.Parent then
+            local d = (part.Position - r.Position).Magnitude
+            if d <= S.range then list[#list+1] = {part = part, dist = d} end
+        else
+            coins[part] = nil
         end
     end
     table.sort(list, function(a,b) return a.dist < b.dist end)
+    if #list > 40 then for i = #list, 41, -1 do list[i] = nil end end
     return list
+end
+
+-- coleta real: firetouchinterest (funciona a distancia dentro do raio)
+local function tryCollect(part)
+    local r = hrp(); if not r or not part or not part.Parent then return false end
+    local ok = pcall(function()
+        if firetouchinterest then
+            firetouchinterest(r, part, 0)
+            task.wait()
+            firetouchinterest(r, part, 1)
+        elseif firetouchinterest_unsafe then
+            firetouchinterest_unsafe(r, part, 0)
+            task.wait()
+            firetouchinterest_unsafe(r, part, 1)
+        else
+            error("no firetouch")
+        end
+    end)
+    if not ok then pcall(function() part.CFrame = r.CFrame end) end
+    return true
 end
 local blacklist = {}
 
@@ -288,19 +319,38 @@ end
 
 local function nearestCoin() local l = getCoins(); return l[1] and l[1].part or nil end
 
--- voo inteligente: reto, jitter anti-deteccao, stuck recovery e timeout por moeda
+-- movimento + coleta: TP, Walk ou Fly, coletando no raio (firetouch)
 local function smartGo(part)
     local h = hum(); local r = hrp(); if not h or not r then return end
-    if S.method == "Walk" then return walkTo(part, function() return S.farm end) end
+    local cr = math.max(3.5, S.collectRadius or 12)
+
+    if S.method == "TP" then
+        pcall(function() r.CFrame = CFrame.new(part.Position + Vector3.new(0, 2.5, 0)) end)
+        tryCollect(part); task.wait(0.05); tryCollect(part)
+        blacklist[part] = tick() + 1.5
+        return
+    end
+    if S.method == "Walk" then
+        walkTo(part, function() return S.farm end)
+        tryCollect(part)
+        blacklist[part] = tick() + 1.5
+        return
+    end
+
     h.PlatformStand = true
     local lastPos = r.Position
     local acc, start = 0, os.clock()
     local reached = false
     while S.farm do
-        local cur = hrp(); if not cur or not part.Parent then break end
+        local cur = hrp(); if not cur or not part.Parent then reached = true; break end
         local dir = part.Position - cur.Position
         local dist = dir.Magnitude
-        if dist < 3.5 then reached = true; break end
+        if dist < cr then
+            tryCollect(part)
+            task.wait(0.06)
+            if not part.Parent then reached = true; break end
+        end
+        if dist < 3.5 then tryCollect(part); reached = true; break end
         local dt = task.wait(0.02)
         local jitter = 0.92 + math.random() * 0.16
         cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * jitter * dt, dist)
@@ -314,7 +364,7 @@ local function smartGo(part)
         end
         if os.clock() - start > 5 then blacklist[part] = tick() + 20; break end
     end
-    if reached then blacklist[part] = tick() + 2 end
+    if reached then blacklist[part] = tick() + 1.5 end
     h.PlatformStand = false
 end
 
@@ -382,19 +432,15 @@ RunService.Heartbeat:Connect(function()
         if next(espMap) then for _,hl in pairs(espMap) do hl:Destroy() end espMap = {} end
         return
     end
-    local alive = {}
-    for _, obj in ipairs(Workspace:GetDescendants()) do
-        if obj:IsA("BasePart") and obj.Name:lower():find("coin") then
-            alive[obj] = true
-            if not espMap[obj] then
-                local hl = Instance.new("Highlight")
-                hl.FillColor = Color3.fromRGB(255,210,60); hl.FillTransparency = 0.5
-                hl.OutlineColor = Color3.fromRGB(255,240,150); hl.Adornee = obj; hl.Parent = espFolder
-                espMap[obj] = hl
-            end
+    for part in pairs(coins) do
+        if part.Parent and not espMap[part] then
+            local hl = Instance.new("Highlight")
+            hl.FillColor = Color3.fromRGB(255,210,60); hl.FillTransparency = 0.5
+            hl.OutlineColor = Color3.fromRGB(255,240,150); hl.Adornee = part; hl.Parent = espFolder
+            espMap[part] = hl
         end
     end
-    for part,hl in pairs(espMap) do if not alive[part] or not part.Parent then hl:Destroy(); espMap[part] = nil end end
+    for part,hl in pairs(espMap) do if not part.Parent then hl:Destroy(); espMap[part] = nil end end
 end)
 
 -- PLAYER MARKS + ESP (billboard no PlayerGui + adornee na Head)
@@ -536,10 +582,10 @@ end
 local function applyRecommended(v)
     S.recommended = v
     if v then
-        S.method = "Fly"; S.range = 120; S.delay = 0.05; S.flySpeed = 150
+        S.method = "Fly"; S.range = 200; S.delay = 0.05; S.flySpeed = 180; S.collectRadius = 20
         S.noclip = true; S.autoNoclip = true
         S.antiVoid = true; S.antiAfk = true; S.antiRagdoll = true; S.antiFreeze = true; S.antiKick = true
-        S.esp = true; S.safeFarm = true; S.dangerRadius = 55
+        S.safeFarm = true; S.dangerRadius = 55
         applyAntiKick()
         log("config recomendada aplicada")
     end
@@ -633,25 +679,20 @@ local function buildUI()
         Mov    = Window:AddTab({ Title = tr("mov"),    Icon = "move" }),
         Anti   = Window:AddTab({ Title = tr("anti"),   Icon = "shield" }),
         Player = Window:AddTab({ Title = tr("player"), Icon = "users" }),
+        Misc   = Window:AddTab({ Title = "Misc",       Icon = "wrench" }),
         Config = Window:AddTab({ Title = tr("config"), Icon = "settings" }),
     }
 
-    -- FARM
+    -- FARM (básico: velocidade, delay, método; o resto é automático)
     local fg = Tabs.Farm:AddSection(tr("farm"))
-    fg:AddDropdown("Method", { Title = tr("method"), Values = {"Walk","Fly"}, Default = S.method }):OnChanged(function(v) S.method = v end)
-    fg:AddSlider("Range", { Title = tr("range"), Min = 20, Max = 200, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
+    fg:AddDropdown("Method", { Title = tr("method"), Values = {"Fly","Walk","TP"}, Default = S.method }):OnChanged(function(v) S.method = v end)
+    fg:AddSlider("Speed", { Title = "Velocidade", Min = 30, Max = 250, Default = S.flySpeed, Rounding = 0 }):OnChanged(function(v) S.flySpeed = v end)
     fg:AddSlider("Delay", { Title = tr("delay"), Min = 0.05, Max = 1, Default = S.delay, Rounding = 2 }):OnChanged(function(v) S.delay = v end)
-    fg:AddSlider("FlySpeed", { Title = tr("flyspeed"), Min = 30, Max = 200, Default = S.flySpeed, Rounding = 0 }):OnChanged(function(v) S.flySpeed = v end)
-    fg:AddSlider("Danger", { Title = "Raio de perigo (safe)", Min = 20, Max = 120, Default = S.dangerRadius, Rounding = 0 }):OnChanged(function(v) S.dangerRadius = v end)
+    fg:AddSlider("Range", { Title = tr("range"), Min = 40, Max = 400, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
+    fg:AddSlider("Collect", { Title = "Raio de coleta", Min = 5, Max = 60, Default = S.collectRadius, Rounding = 0 }):OnChanged(function(v) S.collectRadius = v end)
     local fr = Tabs.Farm:AddSection("+")
     fr:AddToggle("Recommended", { Title = "Config Recomendada", Default = S.recommended }):OnChanged(applyRecommended)
     fr:AddToggle("SafeFarm", { Title = "Safe Farm (esconder do assassino)", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
-    fr:AddToggle("AutoNoclip", { Title = tr("autonc"), Default = S.autoNoclip }):OnChanged(function(v) S.autoNoclip = v end)
-    fr:AddToggle("ESP", { Title = tr("esp"), Default = S.esp }):OnChanged(function(v) S.esp = v end)
-    fr:AddToggle("FlyCoins", { Title = tr("flycont"), Default = S.flyCoins }):OnChanged(function(v)
-        S.flyCoins = v
-        if v then task.spawn(function() while S.flyCoins do local c = nearestCoin(); if c then flyTo(c, function() return S.flyCoins end) end; task.wait(0.1) end end) end
-    end)
     fr:AddButton({ Title = tr("start"), Callback = function() if S.farm then return end S.farm = true; log("farm on"); task.spawn(farmLoop) end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
 
@@ -660,8 +701,16 @@ local function buildUI()
     mg:AddSlider("WS", { Title = tr("walkspeed"), Min = 16, Max = 150, Default = S.walkSpeed, Rounding = 0 }):OnChanged(function(v) S.walkSpeed = v; local h = hum(); if h then h.WalkSpeed = v end end)
     mg:AddSlider("JP", { Title = tr("jump"), Min = 50, Max = 200, Default = S.jumpPower, Rounding = 0 }):OnChanged(function(v) S.jumpPower = v; local h = hum(); if h then h.JumpPower = v end end)
     local mr = Tabs.Mov:AddSection("+")
-    mr:AddToggle("Noclip", { Title = tr("noclip"), Default = S.noclip }):OnChanged(function(v) S.noclip = v end)
     mr:AddToggle("FB", { Title = tr("fullbright"), Default = S.fullbright }):OnChanged(function(v) S.fullbright = v; applyFullbright(v) end)
+
+    -- MISC
+    local xg = Tabs.Misc:AddSection("Misc")
+    xg:AddToggle("Noclip", { Title = "Noclip (atravessar tudo)", Default = S.noclip }):OnChanged(function(v) S.noclip = v end)
+    xg:AddToggle("ESP", { Title = "ESP Coin", Default = S.esp }):OnChanged(function(v) S.esp = v end)
+    xg:AddToggle("FlyCoins", { Title = "Fly continuo", Default = S.flyCoins }):OnChanged(function(v)
+        S.flyCoins = v
+        if v then task.spawn(function() while S.flyCoins do local c = nearestCoin(); if c then flyTo(c, function() return S.flyCoins end) end; task.wait(0.1) end end) end
+    end)
 
     -- ANTI
     local ag = Tabs.Anti:AddSection(tr("anti"))
