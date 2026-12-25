@@ -343,7 +343,6 @@ local function smartGo(part)
     h.PlatformStand = true
     h.WalkSpeed = 0
     h.AutoRotate = false
-    r.Anchored = true
 
     local function targetPos()
         if S.underFarm then
@@ -353,26 +352,30 @@ local function smartGo(part)
         return part.Position
     end
 
+    -- voo por velocidade: contínuo, atravessa tudo (noclip), rápido
     local conn
     local moving = true
-    conn = RunService.RenderStepped:Connect(function(dt)
+    conn = RunService.Heartbeat:Connect(function()
         if not moving then return end
         local cur = hrp()
         if not cur or not part.Parent then moving = false; return end
         local tp = targetPos()
         local delta = tp - cur.Position
         local dist = delta.Magnitude
-        cur.Velocity = Vector3.zero
-        if dist <= 2.5 then return end
-        local jitter = 0.96 + math.random() * 0.08
-        local newPos = cur.Position + delta.Unit * math.min(S.flySpeed * jitter * dt, dist)
-        local look = CFrame.lookAt(newPos, newPos + (delta.Unit))
-        if S.flyPose then look = look * CFrame.Angles(-math.pi / 2, 0, 0) end
-        cur.CFrame = look
+        if dist < 3 then
+            cur.AssemblyLinearVelocity = Vector3.zero
+            return
+        end
+        local spd = math.min(S.flySpeed, dist * 8 + 25)
+        if S.flyPose then
+            local look = CFrame.lookAt(cur.Position, cur.Position + delta.Unit)
+            cur.CFrame = look * CFrame.Angles(-math.pi / 2, 0, 0)
+        end
+        cur.AssemblyLinearVelocity = delta.Unit * spd
     end)
 
     local start = os.clock()
-    while S.farm and os.clock() - start < 6 do
+    while S.farm and os.clock() - start < 8 do
         local cur = hrp()
         if not cur or not part.Parent then break end
         local realDist = (part.Position - cur.Position).Magnitude
@@ -386,7 +389,7 @@ local function smartGo(part)
     end
     moving = false
     if conn then conn:Disconnect() end
-    local rr = hrp(); if rr then rr.Anchored = false end
+    local rr = hrp(); if rr then rr.AssemblyLinearVelocity = Vector3.zero end
     if h then h.PlatformStand = false; h.WalkSpeed = S.walkSpeed; h.AutoRotate = true end
     if not part.Parent then blacklist[part] = tick() + 1.5 end
 end
@@ -698,15 +701,6 @@ local function loadFluent()
     return f
 end
 
-local function applyScale()
-    if not Window then return end
-    local root = Window.Root or Window.Frame or Window.Main
-    if root then
-        local us = root:FindFirstChildOfClass("UIScale") or Instance.new("UIScale", root)
-        us.Scale = S.scale
-    end
-end
-
 local function refreshPlayers()
     if not playerPara then return end
     local murderer, sheriff, any = rolesSnapshot()
@@ -841,7 +835,6 @@ local function buildUI()
     end)
     cr:AddButton({ Title = "Fechar / Close", Callback = function() pcall(function() Fluent:Destroy() end) end })
 
-    applyScale()
     task.defer(function() refreshPlayers() end)
 end
 
