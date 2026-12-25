@@ -881,7 +881,7 @@ end
 local Lib, Window, Tabs, playerPara
 
 local LIB_URLS = {
-    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@7a100c14d466df1ab6affbfd5cf8a90fd06010ce/nyxui.lua",
+    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@5fe97779a253c7dff35fdfc38032b48667af6aa1/nyxui.lua",
     "https://raw.githubusercontent.com/whesleydev/nyx-ui/main/nyxui.lua",
 }
 
@@ -1034,7 +1034,11 @@ local function buildUI()
         local code = langMap[v]
         if code and code ~= S.lang then
             S.lang = code
-            task.defer(function() destroyUI(); task.wait(0.3); buildUI() end)
+            task.defer(function()
+                destroyUI(); task.wait(0.3)
+                local ok, err = pcall(buildUI)
+                if not ok then log("UI erro: " .. tostring(err)) end
+            end)
         end
     end)
 
@@ -1109,5 +1113,11 @@ end
 
 applyAntiKick()
 makeFloating()
-buildUI()
+local okUI, errUI = pcall(buildUI)
+if okUI then
+    log("UI ok | tabs: " .. tostring(#Window._tabs))
+else
+    log("UI erro: " .. tostring(errUI))
+    warn("[Nyx] UI erro: " .. tostring(errUI))
+end
 log("Nyx Hub pronto")
