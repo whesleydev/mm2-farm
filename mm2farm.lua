@@ -9,6 +9,7 @@ local RunService = game:GetService("RunService")
 local VirtualUser = game:GetService("VirtualUser")
 local TeleportService = game:GetService("TeleportService")
 local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
 
 local plr = Players.LocalPlayer
 
@@ -341,6 +342,7 @@ local function smartGo(part)
     h.PlatformStand = true
     h.WalkSpeed = 0
     h.AutoRotate = false
+    pcall(function() h:ChangeState(Enum.HumanoidStateType.Physics) end)
 
     local function targetPos()
         if S.underFarm then
@@ -364,12 +366,18 @@ local function smartGo(part)
             cur.AssemblyLinearVelocity = Vector3.zero
             return
         end
-        local spd = math.min(S.flySpeed, dist * 8 + 25)
+        local spd = S.flySpeed
         if S.flyPose then
             local look = CFrame.lookAt(cur.Position, cur.Position + delta.Unit)
             cur.CFrame = look * CFrame.Angles(-math.pi / 2, 0, 0)
         end
         cur.AssemblyLinearVelocity = delta.Unit * spd
+        local ch = char()
+        if ch then
+            for _, p in ipairs(ch:GetDescendants()) do
+                if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+            end
+        end
     end)
 
     local start = os.clock()
@@ -388,7 +396,10 @@ local function smartGo(part)
     moving = false
     if conn then conn:Disconnect() end
     local rr = hrp(); if rr then rr.AssemblyLinearVelocity = Vector3.zero end
-    if h then h.PlatformStand = false; h.WalkSpeed = S.walkSpeed; h.AutoRotate = true end
+    if h then
+        h.PlatformStand = false; h.WalkSpeed = S.walkSpeed; h.AutoRotate = true
+        pcall(function() h:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+    end
     if not part.Parent then blacklist[part] = tick() + 1.5 end
 end
 
@@ -700,6 +711,23 @@ rolesSnapshot = function()
     return murderer, sheriff, any
 end
 
+local function serverHop()
+    task.spawn(function()
+        local ok = pcall(function()
+            local raw = game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+            local data = HttpService:JSONDecode(raw)
+            for _, s in ipairs(data.data or {}) do
+                if s.id ~= game.JobId and (s.playing or 0) < (s.maxPlayers or 0) then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, plr)
+                    return
+                end
+            end
+            TeleportService:Teleport(game.PlaceId, plr)
+        end)
+        if not ok then pcall(function() TeleportService:Teleport(game.PlaceId, plr) end) end
+    end)
+end
+
 -- ================= UI BUILD =================
 local Fluent, Window, Tabs, playerPara
 
@@ -763,18 +791,18 @@ local function buildUI()
     -- FARM (básico: velocidade, delay, método; o resto é automático)
     local fg = Tabs.Farm:AddSection(tr("farm"))
     fg:AddDropdown("Method", { Title = tr("method"), Values = {"Fly","Walk","TP"}, Default = S.method }):OnChanged(function(v) S.method = v end)
-    fg:AddSlider("Speed", { Title = "Velocidade", Min = 30, Max = 250, Default = S.flySpeed, Rounding = 0 }):OnChanged(function(v) S.flySpeed = v end)
-    fg:AddSlider("Delay", { Title = tr("delay"), Min = 0.05, Max = 1, Default = S.delay, Rounding = 2 }):OnChanged(function(v) S.delay = v end)
-    fg:AddSlider("Range", { Title = tr("range"), Min = 40, Max = 400, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
-    fg:AddSlider("Collect", { Title = "Raio de coleta", Min = 5, Max = 60, Default = S.collectRadius, Rounding = 0 }):OnChanged(function(v) S.collectRadius = v end)
+    fg:AddInput("Speed", { Title = "Velocidade", Default = tostring(S.flySpeed), Placeholder = "ex: 180" }):OnChanged(function(v) local n = tonumber(v); if n then S.flySpeed = n end end)
+    fg:AddInput("Delay", { Title = tr("delay"), Default = tostring(S.delay), Placeholder = "ex: 0.05" }):OnChanged(function(v) local n = tonumber(v); if n then S.delay = n end end)
+    fg:AddInput("Range", { Title = tr("range"), Default = tostring(S.range), Placeholder = "ex: 200" }):OnChanged(function(v) local n = tonumber(v); if n then S.range = n end end)
+    fg:AddInput("Collect", { Title = "Raio de coleta", Default = tostring(S.collectRadius), Placeholder = "ex: 20" }):OnChanged(function(v) local n = tonumber(v); if n then S.collectRadius = n end end)
     local fr = Tabs.Farm:AddSection("+")
     fr:AddButton({ Title = tr("start"), Callback = function() if S.farm then return end S.farm = true; log("farm on"); task.spawn(farmLoop) end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
 
     -- MOV
     local mg = Tabs.Mov:AddSection(tr("mov"))
-    mg:AddSlider("WS", { Title = tr("walkspeed"), Min = 16, Max = 150, Default = S.walkSpeed, Rounding = 0 }):OnChanged(function(v) S.walkSpeed = v; local h = hum(); if h then h.WalkSpeed = v end end)
-    mg:AddSlider("JP", { Title = tr("jump"), Min = 50, Max = 200, Default = S.jumpPower, Rounding = 0 }):OnChanged(function(v) S.jumpPower = v; local h = hum(); if h then h.JumpPower = v end end)
+    mg:AddInput("WS", { Title = tr("walkspeed"), Default = tostring(S.walkSpeed), Placeholder = "ex: 20" }):OnChanged(function(v) local n = tonumber(v); if n then S.walkSpeed = n; local h = hum(); if h then h.WalkSpeed = n end end end)
+    mg:AddInput("JP", { Title = tr("jump"), Default = tostring(S.jumpPower), Placeholder = "ex: 50" }):OnChanged(function(v) local n = tonumber(v); if n then S.jumpPower = n; local h = hum(); if h then h.JumpPower = n end end end)
 
     -- MISC
     local xg = Tabs.Misc:AddSection("Misc")
@@ -788,9 +816,9 @@ local function buildUI()
 
     local xp = Tabs.Misc:AddSection("Proteção (assassino)")
     xp:AddToggle("UnderFarm", { Title = "Farm por baixo (coletar sob o mapa)", Default = S.underFarm }):OnChanged(function(v) S.underFarm = v end)
-    xp:AddSlider("UnderDepth", { Title = "Profundidade (por baixo)", Min = 6, Max = 40, Default = S.underDepth, Rounding = 0 }):OnChanged(function(v) S.underDepth = v end)
+    xp:AddInput("UnderDepth", { Title = "Profundidade (por baixo)", Default = tostring(S.underDepth), Placeholder = "ex: 14" }):OnChanged(function(v) local n = tonumber(v); if n then S.underDepth = n end end)
     xp:AddToggle("SafeFarm", { Title = "Esconder quando assassino perto", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
-    xp:AddSlider("Danger", { Title = "Raio de perigo", Min = 20, Max = 120, Default = S.dangerRadius, Rounding = 0 }):OnChanged(function(v) S.dangerRadius = v end)
+    xp:AddInput("Danger", { Title = "Raio de perigo", Default = tostring(S.dangerRadius), Placeholder = "ex: 55" }):OnChanged(function(v) local n = tonumber(v); if n then S.dangerRadius = n end end)
 
     local xc = Tabs.Misc:AddSection("Combate")
     xc:AddParagraph({ Title = "Meu papel", Content = "muda por round" })
@@ -826,6 +854,7 @@ local function buildUI()
     pr:AddButton({ Title = tr("refresh"), Callback = refreshPlayers })
     pr:AddButton({ Title = tr("reset"), Callback = function() local h = hum(); if h then h.Health = 0 end end })
     pr:AddButton({ Title = tr("rejoin"), Callback = function() TeleportService:Teleport(game.PlaceId, plr) end })
+    pr:AddButton({ Title = "Trocar de servidor", Callback = serverHop })
 
     -- CONFIG
     local cg = Tabs.Config:AddSection(tr("config"))
