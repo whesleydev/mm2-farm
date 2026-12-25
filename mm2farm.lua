@@ -26,7 +26,7 @@ local S = {
     esp = false, espPlayers = false,
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false,
     safeFarm = false, dangerRadius = 55,
-    flyCoins = false, flySpeed = 80,
+    flyCoins = false, flySpeed = 80, maxDist = 600,
     theme = "Nyx", glass = true,
 }
 
@@ -248,14 +248,14 @@ local function safeTP(target)
     local r = hrp()
     if not r or not isFinitePos(target) then return false end
     local dist = (target - r.Position).Magnitude
-    if dist > 600 then return false end
+    if dist > (tonumber(S.maxDist) or 600) then return false end
     local start = r.Position
-    local steps = math.clamp(math.ceil(dist / 30), 1, 20)
+    local steps = math.clamp(math.ceil(dist / 90), 1, 8)
     for i = 1, steps do
         local cur = hrp()
         if not cur then return false end
         cur.CFrame = CFrame.new(start:Lerp(target, i / steps))
-        task.wait(0.025)
+        task.wait(0.02)
     end
     return true
 end
@@ -345,7 +345,7 @@ function Farm.PhysicalCoins()
             local p = getPos(part)
             if p and isFinitePos(p) then
                 local d = (p - root.Position).Magnitude
-                if d <= 600 and (not bestD or d < bestD) then best, bestD = entry, d end
+                if d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then best, bestD = entry, d end
             end
         end
     end
@@ -402,7 +402,7 @@ function Farm.StartLoop()
                     if ok then
                         Farm.actions = Farm.actions + 1
                         Farm.lastAction = "coletou"
-                        task.wait(0.06)
+                        task.wait(0.1)
                     else
                         Farm.lastAction = why or "procurando"
                         task.wait(0.12)
@@ -453,7 +453,7 @@ local function rescueVoid()
     if voidActive or os.clock() < voidCooldown then return end
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
-    local inVoid = (r.Position.Y < -20) or (lastSafe and r.Position.Y < fy - 60)
+    local inVoid = (r.Position.Y < -20) or (lastSafe and r.Position.Y < fy - 200)
     if lastSafe and not isFinitePos(lastSafe.Position) then lastSafe = nil; fy = 0 end
     if not inVoid then return end
 
@@ -481,28 +481,15 @@ local function rescueVoid()
     if not xz then xz = Vector2.new(r.Position.X, r.Position.Z) end
 
     task.spawn(function()
-        log("anti-void: flutuando e subindo")
-        local t0 = os.clock()
-        while os.clock() - t0 < 8 do
+        log("anti-void: resgatando")
+        pcall(function()
             local cur = hrp()
-            if not cur or cur.Position.Y >= destY then break end
-            local dt = RunService.Heartbeat:Wait()
-            cur.CFrame = CFrame.new(cur.Position.X, math.min(cur.Position.Y + 120 * dt, destY), cur.Position.Z)
-        end
-        t0 = os.clock()
-        while os.clock() - t0 < 5 do
-            local cur = hrp(); if not cur then break end
-            local delta = Vector2.new(cur.Position.X, cur.Position.Z) - xz
-            if delta.Magnitude <= 2 then break end
-            local dt = RunService.Heartbeat:Wait()
-            local step = delta.Unit * math.min(150 * dt, delta.Magnitude)
-            cur.CFrame = cur.CFrame - Vector3.new(step.X, 0, step.Y)
-        end
-        local cur = hrp()
-        if cur then
-            local dest = lastSafe and (lastSafe + Vector3.new(0, 4, 0)) or CFrame.new(xz.X, destY, xz.Y)
-            cur.CFrame = dest
-        end
+            if cur then
+                local dest = lastSafe and (lastSafe + Vector3.new(0, 4, 0)) or CFrame.new(xz.X, destY, xz.Y)
+                cur.CFrame = dest
+            end
+        end)
+        task.wait(0.25)
         pcall(function()
             local h = hum()
             if h then
@@ -510,8 +497,8 @@ local function rescueVoid()
                 h:ChangeState(Enum.HumanoidStateType.GettingUp)
             end
         end)
-        pcall(function() if cur then cur.Anchored = false end end)
-        voidCooldown = os.clock() + 3
+        pcall(function() local cur = hrp(); if cur then cur.Anchored = false end end)
+        voidCooldown = os.clock() + 2
         voidActive = false
         S.voidRescue = false
         log("anti-void: safe")
@@ -812,7 +799,7 @@ end)
 -- UI
 -- ============================================================
 local UI_LAYOUT = "side"
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@05378bb15a9afe8aea62714f0e223af2450d941c/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@3c3fecef9b0f7daeda08d3fd2a60e867a90c6fc4/nyxui.lua"
 
 local function loadLib()
     local lib
@@ -942,19 +929,55 @@ local function buildUI(layout)
     end)
 
     -- CONFIG
-    local c1 = T.Config:AddSection("Interface")
+    local c1 = T.Config:AddSection("Aparencia")
     c1:AddDropdown("theme", { Title = "Tema", Values = Lib.Themes, Default = S.theme }):OnChanged(function(v)
         S.theme = v
-        pcall(function() W:SetTheme(v) end)
+        pcall(function() UI.Window:SetTheme(v) end)
     end)
-    c1:AddToggle("glass", { Title = "Vidro", Default = true }):OnChanged(function(v) S.glass = v; pcall(function() W:SetGlass(v) end) end)
-    c1:AddToggle("topTabs", { Title = "Abas no topo", Default = (layout == "top") }):OnChanged(function(v)
+    c1:AddToggle("glass", { Title = "Vidro (transparencia)", Default = true }):OnChanged(function(v)
+        S.glass = v
+        pcall(function() UI.Window:SetGlass(v) end)
+    end)
+    c1:AddInput("uiScale", { Title = "Escala da UI (%)", Default = "100", Placeholder = "100" }):OnChanged(function(v)
+        local n = tonumber(v)
+        if n then pcall(function() UI.Window:SetScale(n / 100) end) end
+    end)
+
+    local c2 = T.Config:AddSection("Janela")
+    c2:AddToggle("topTabs", { Title = "Abas no topo", Default = (UI_LAYOUT == "top") }):OnChanged(function(v)
         local target = v and "top" or "side"
         if target == UI_LAYOUT then return end
         if UI.Window then pcall(function() UI.Window:Destroy() end) end
         UI.Window = nil
         task.defer(function() pcall(buildUI, target) end)
     end)
+    c2:AddButton({ Title = "Esconder UI", Callback = function() pcall(function() UI.Window:SetVisible(false) end) end })
+    c2:AddButton({ Title = "Mostrar UI", Callback = function() pcall(function() UI.Window:SetVisible(true) end) end })
+    c2:AddButton({ Title = "Centralizar janela", Callback = function() pcall(function() UI.Window:Center() end) end })
+    c2:AddButton({ Title = "Reabrir UI (rebuild)", Callback = function()
+        if UI.Window then pcall(function() UI.Window:Destroy() end) end
+        UI.Window = nil
+        task.defer(function() pcall(buildUI, UI_LAYOUT) end)
+    end })
+    c2:AddButton({ Title = "Destruir UI", Callback = function()
+        if UI.Window then pcall(function() UI.Window:Destroy() end) end
+        UI.Window = nil
+        if floatyGui then floatyGui.Enabled = true end
+    end })
+
+    local c3 = T.Config:AddSection("Farm")
+    c3:AddInput("maxDist", { Title = "Alcance maximo (studs)", Default = tostring(S.maxDist), Placeholder = "600" }):OnChanged(function(v)
+        local n = tonumber(v)
+        if n then S.maxDist = n end
+    end)
+    c3:AddButton({ Title = "Parar farm", Callback = function() Farm.StopLoop() end })
+
+    local c4 = T.Config:AddSection("Sistema")
+    c4:AddButton({ Title = "Diagnosticar moedas", Callback = function() diagnoseCoins() end })
+    c4:AddButton({ Title = "Limpar Log", Callback = function()
+        LOGS = {}
+        if LOG_PARA then LOG_PARA:SetDesc("") end
+    end })
 
     -- LOG
     LOG_PARA = T.Log:AddSection("Eventos"):AddParagraph({ Title = "Log", Content = table.concat(LOGS, "\n") })
