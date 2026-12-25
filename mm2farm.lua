@@ -953,7 +953,7 @@ end
 -- ============================================================
 -- UI
 -- ============================================================
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@5fe97779a253c7dff35fdfc38032b48667af6aa1/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@445a8091aca04d8ad460f2247eb1be196fb0a1b8/nyxui.lua"
 
 local function loadLib()
     local urls = {
@@ -1056,9 +1056,13 @@ local function buildReport()
     return table.concat(lines, "\n")
 end
 
-local function buildUI()
+local UI_LAYOUT = "side"
+
+local function buildUI(layout)
+    layout = layout or UI_LAYOUT
+    UI_LAYOUT = layout
     local Lib = loadLib()
-    local W = Lib:Window({ Title = "Nyx", Version = "v9.0", Subtitle = "mm2 farm", Theme = "Nyx" })
+    local W = Lib:Window({ Title = "Nyx", Version = "v9.2", Subtitle = "mm2 farm", Theme = "Nyx", Decor = false, Layout = layout })
     UI.Window = W
 
     local FarmTab = W:AddTab({ Title = "Farm", Icon = "farm" })
@@ -1207,6 +1211,16 @@ local function buildUI()
     end)
 
     local c2 = ConfigTab:AddSection("Interface")
+    c2:AddToggle("topTabs", { Title = "Abas no topo (se lateral falhar)", Default = (UI_LAYOUT == "top") }):OnChanged(function(v)
+        local target = v and "top" or "side"
+        if target == UI_LAYOUT then return end
+        if UI.Window then pcall(function() UI.Window:Destroy() end) end
+        UI.Window = nil
+        task.defer(function()
+            local ok, err = pcall(buildUI, target)
+            if not ok then log("UI erro (layout): " .. tostring(err)) end
+        end)
+    end)
     c2:AddDropdown("theme", { Title = "Tema", Values = Lib.Themes, Default = "Nyx" }):OnChanged(function(v)
         pcall(function() W:SetTheme(v) end)
     end)
@@ -1217,6 +1231,14 @@ local function buildUI()
     local c3 = ConfigTab:AddSection("Dados")
     c3:AddButton({ Title = "Reset LocalStorage", Callback = function()
         Store.Reset(); log("storage resetado")
+    end })
+    c3:AddButton({ Title = "UI self-test", Callback = function()
+        local okD, dbg = pcall(function() return W:Debug() end)
+        if not okD then log("debug falhou: " .. tostring(dbg)); return end
+        for _, d in ipairs(dbg) do
+            log(string.format("tab %s vis=%s %.0fx%.0f @ %.0f,%.0f page=%s",
+                d.name, tostring(d.visible), d.width, d.height, d.x, d.y, tostring(d.pageVisible)))
+        end
     end })
     c3:AddButton({ Title = "Reset stats", Callback = function()
         Farm.actionsDone = 0; Farm.errors = 0; Farm.lastAction = "-"; Farm.lastResult = "-"
@@ -1275,12 +1297,56 @@ end
 AntiAfk.Enable()
 makeFloating()
 
+local function showError(msg)
+    local pg = plr:WaitForChild("PlayerGui")
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "NyxError"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true; sg.DisplayOrder = 1000
+    sg.Parent = pg
+    local f = Instance.new("Frame")
+    f.Size = UDim2.fromOffset(320, 170); f.Position = UDim2.fromScale(0.5, 0.5); f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.BackgroundColor3 = Color3.fromRGB(20, 12, 32); f.BorderSizePixel = 0
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 12); c.Parent = f
+    local st = Instance.new("UIStroke"); st.Color = Color3.fromRGB(240, 80, 80); st.Thickness = 1.5; st.Parent = f
+    local t = Instance.new("TextLabel")
+    t.Size = UDim2.new(1, -24, 1, -50); t.Position = UDim2.fromOffset(12, 12)
+    t.BackgroundTransparency = 1; t.TextColor3 = Color3.fromRGB(255, 235, 235)
+    t.Font = Enum.Font.GothamMedium; t.TextSize = 12; t.TextWrapped = true; t.TextXAlignment = Enum.TextXAlignment.Left
+    t.Text = "Nyx: falha na UI\n\n" .. tostring(msg) .. "\n\nTira print disso e manda."
+    t.Parent = f
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(120, 32); b.Position = UDim2.new(0, 12, 1, -42)
+    b.BackgroundColor3 = Color3.fromRGB(124, 58, 237); b.Text = "Copiar erro"; b.TextColor3 = Color3.new(1,1,1)
+    b.Font = Enum.Font.GothamBold; b.TextSize = 12; b.BorderSizePixel = 0; b.Parent = f
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 8); bc.Parent = b
+    b.MouseButton1Click:Connect(function() pcall(setClipboard, tostring(msg)) end)
+    f.Parent = sg
+end
+
 local okUI, errUI = pcall(buildUI)
 if not okUI then
     log("UI erro: " .. tostring(errUI))
     warn("[Nyx] UI erro: " .. tostring(errUI))
+    pcall(showError, errUI)
 else
     log("UI ok")
+    task.defer(function()
+        local okD, dbg = pcall(function() return UI.Window:Debug() end)
+        if not okD then log("debug falhou: " .. tostring(dbg)); return end
+        for _, d in ipairs(dbg) do
+            log(string.format("tab %s vis=%s %.0fx%.0f @ %.0f,%.0f page=%s",
+                d.name, tostring(d.visible), d.width, d.height, d.x, d.y, tostring(d.pageVisible)))
+        end
+        if #dbg < 4 then
+            notify("UI", "abas " .. #dbg .. "/4")
+            if UI_LAYOUT ~= "top" then
+                log("UI auto: poucas abas, trocando para topo")
+                if UI.Window then pcall(function() UI.Window:Destroy() end) end
+                UI.Window = nil
+                local ok2, err2 = pcall(buildUI, "top")
+                if not ok2 then log("UI auto falhou: " .. tostring(err2)) end
+            end
+        end
+    end)
 end
 
 task.spawn(function()
