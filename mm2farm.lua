@@ -710,15 +710,33 @@ end
 
 local function isCoin(o)
     if not o or not o.Parent or not o:IsA("BasePart") then return false end
-    if not (o.Name == "Coin_Server" or o.Name:lower():find("coin")) then return false end
-    return o:FindFirstChild("CoinVisual") ~= nil or o:FindFirstChildWhichIsA("TouchTransmitter") ~= nil
+    local n = o.Name:lower()
+    return n == "coin_server" or n:find("coin", 1, true) ~= nil
 end
 
 local function coinList()
-    local out = {}
+    local out, seen = {}, {}
     local cont = coinContainer()
     if cont then
-        for _, o in ipairs(cont:GetChildren()) do if isCoin(o) then table.insert(out, o) end end
+        for _, o in ipairs(cont:GetChildren()) do
+            if isCoin(o) then table.insert(out, o); seen[o] = true end
+        end
+    end
+    if #out == 0 then
+        local root = findMap() or Workspace
+        local ok = pcall(function()
+            for _, o in ipairs(root:GetDescendants()) do
+                if #out > 200 then break end
+                if not seen[o] and isCoin(o) then table.insert(out, o); seen[o] = true end
+            end
+        end)
+        if not ok then
+            pcall(function()
+                for _, o in ipairs(Workspace:GetChildren()) do
+                    if isCoin(o) then table.insert(out, o) end
+                end
+            end)
+        end
     end
     return out
 end
@@ -750,7 +768,8 @@ function roundActive()
     return false
 end
 
-function Farm.PhysicalCoins(timeout)
+function Farm.PhysicalCoins()
+    if bagFull and bagFull() then return false end
     local list = coinList()
     if #list == 0 then return false end
     local root = hrp()
@@ -760,21 +779,44 @@ function Farm.PhysicalCoins(timeout)
         local p = getPos(c)
         if p then
             local d = (p - root.Position).Magnitude
-            if not bestD or d < bestD then best, bestD = c, d end
+            if (not bestD or d < bestD) and d <= (tonumber(S.range) or 250) then best, bestD = c, d end
         end
     end
     if not best then return false end
     local pos = getPos(best)
+    if not pos then return false end
     if not voidCheck(pos) then return false end
-    tpSmooth(pos + Vector3.new(0, 2, 0))
-    task.wait(0.08)
-    pcall(function()
-        local f = firetouchinterest or firetouchinterest_unsafe
-        if f then f(root, best, 0); task.wait(); f(root, best, 1) end
-        if best:IsA("BasePart") then best.CFrame = root.CFrame end
-    end)
-    task.wait(0.1)
-    return best.Parent == nil
+
+    if S.method == "Walk" then
+        local h = hum()
+        if h then
+            h:MoveTo(pos)
+            local t0 = os.clock()
+            while os.clock() - t0 < 0.6 do
+                local r = hrp()
+                if not r or not best.Parent then break end
+                local bp = getPos(best) or r.Position
+                if (r.Position - bp).Magnitude < 4 then break end
+                task.wait(0.05)
+            end
+        end
+    else
+        tpSmooth(pos + Vector3.new(0, 2, 0))
+    end
+
+    for i = 1, 3 do
+        local cur = hrp(); if not cur then break end
+        pcall(function()
+            local f = firetouchinterest
+            if f then f(cur, best, 0); task.wait(0.03); f(cur, best, 1) end
+        end)
+        if best:IsA("BasePart") then
+            pcall(function() cur.CFrame = CFrame.new(best.Position) end)
+        end
+        task.wait(0.12)
+        if not best.Parent then return true end
+    end
+    return false
 end
 
 function Farm.CollectCoins()
@@ -1511,7 +1553,7 @@ end
 -- ============================================================
 -- UI
 -- ============================================================
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@57b9a030d8539067f16eb7532a267ef8aadbb24c/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@b5c5db981b1b6848d833789078e68313d15753ae/nyxui.lua"
 
 local function loadLib()
     local urls = {
@@ -1569,9 +1611,11 @@ end
 
 local function updateFarmStatus()
     local s = Farm.Status()
+    local coinCount = 0
+    pcall(function() coinCount = #coinList() end)
     local txt = string.format(
-        "running=%s paused=%s | actions=%d errors=%d\nlast=%s (%s)\nhooks=%d traffic=%d",
-        tostring(s.running), tostring(s.paused), s.actionsDone, s.errors,
+        "running=%s paused=%s | actions=%d errors=%d\ncoins no mapa=%d | last=%s (%s)\nhooks=%d traffic=%d",
+        tostring(s.running), tostring(s.paused), s.actionsDone, s.errors, coinCount,
         tostring(s.lastAction), tostring(s.lastResult), #Net.hooks, s.traffic
     )
     if UI.farmStatus then pcall(function() UI.farmStatus:SetDesc(txt) end) end
@@ -1640,6 +1684,43 @@ end)
 
 local UI_LAYOUT = "side"
 local DEV_MODE = Store.Get("dev", false)
+local function snapshotConfig()
+    local anti = {}
+    for _, k in ipairs(ANTI_KEYS) do anti[k] = S[k] end
+    return {
+        anti = anti,
+        theme = S.theme,
+        glass = S.glass,
+        layout = UI_LAYOUT,
+        hookMode = S.hookMode,
+        killKey = S.killKey,
+        uiKey = S.uiKey,
+        farm = {
+            coins = Farm.cfg.coins, daily = Farm.cfg.daily, spin = Farm.cfg.spin,
+            equipBest = Farm.cfg.equipBest, dropPickup = Farm.cfg.dropPickup,
+            trade = Farm.cfg.trade, interval = Farm.cfg.interval,
+            roundGuard = Farm.cfg.roundGuard, autoEquipMinutes = Farm.cfg.autoEquipMinutes,
+            crates = Farm.cfg.crates,
+        },
+        autoStart = true,
+    }
+end
+
+function applyConfig(cfg)
+    if type(cfg) ~= "table" then return end
+    if type(cfg.anti) == "table" then
+        for k, v in pairs(cfg.anti) do if S[k] ~= nil then S[k] = v end end
+    end
+    if cfg.theme then S.theme = cfg.theme end
+    if cfg.glass ~= nil then S.glass = cfg.glass end
+    if cfg.layout then UI_LAYOUT = cfg.layout end
+    if cfg.hookMode then S.hookMode = cfg.hookMode end
+    if cfg.killKey then S.killKey = cfg.killKey end
+    if cfg.uiKey then S.uiKey = cfg.uiKey end
+    if type(cfg.farm) == "table" then
+        for k, v in pairs(cfg.farm) do Farm.cfg[k] = v end
+    end
+end
 
 local function buildUI(layout)
     layout = layout or UI_LAYOUT
@@ -1677,24 +1758,6 @@ local function buildUI(layout)
         if uiSmoothTp then uiSmoothTp:SetDisabled(not v) end
     end)
     fa:AddToggle("trade", { Title = "Trade (1/min, off por padrao)", Default = false }):OnChanged(function(v) Farm.cfg.trade = v end)
-
-    local fc = Tabs.Farm:AddSection("Crates / Reward")
-    fc:AddButton({ Title = "Abrir crate agora", Callback = function()
-        local res = Farm.OpenCrate("", 1); log("crate: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
-    end })
-    fc:AddButton({ Title = "Equip Best agora", Callback = function()
-        local res = Farm.EquipBest(); log("equip: " .. tostring(res.ok) .. " " .. tostring(res.reason or res.item or ""))
-    end })
-    fc:AddButton({ Title = "Daily agora", Callback = function()
-        local res = Farm.ClaimDaily(); log("daily: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
-    end })
-    fc:AddButton({ Title = "Spin agora", Callback = function()
-        local res = Farm.Spin(); log("spin: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
-    end })
-    local codeIn = fc:AddInput("code", { Title = "Redeem code", Default = "", Placeholder = "codigo" })
-    fc:AddButton({ Title = "Resgatar codigo", Callback = function()
-        local res = Farm.RedeemCode(codeIn:Get()); log("code: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
-    end })
 
     local ft = Tabs.Farm:AddSection("Timing")
     ft:AddInput("interval", { Title = "Interval (ms)", Default = "100", Placeholder = "100" }):OnChanged(function(v)
@@ -1859,6 +1922,19 @@ local function buildUI(layout)
     end)
 
     local c3 = Tabs.Config:AddSection("Dados")
+    c3:AddButton({ Title = "Salvar config atual", Callback = function()
+        Store.Set("cfg_saved", snapshotConfig())
+        log("config salva")
+    end })
+    c3:AddButton({ Title = "Deletar config salva", Callback = function()
+        Store.data.cfg_saved = nil
+        Store.Save()
+        log("config salva apagada")
+    end })
+    c3:AddToggle("autoLoader", { Title = "Auto Loader (aplica e liga ao entrar)", Desc = "carrega a config salva e inicia o farm", Default = (Store.Get("auto_loader", false) == true) }):OnChanged(function(v)
+        Store.Set("auto_loader", v)
+        log(v and "auto loader ON" or "auto loader OFF")
+    end)
     c3:AddButton({ Title = "Reset LocalStorage", Callback = function() Store.Reset(); log("storage resetado") end })
     c3:AddButton({ Title = "Reset stats", Callback = function()
         Farm.actionsDone = 0; Farm.errors = 0; Farm.lastAction = "-"; Farm.lastResult = "-"
@@ -2032,6 +2108,14 @@ local function showError(msg)
     f.Parent = sg
 end
 
+if Store.Get("auto_loader", false) then
+    local saved = Store.Get("cfg_saved", nil)
+    if type(saved) == "table" then
+        applyConfig(saved)
+        log("auto loader: config aplicada")
+    end
+end
+
 local okUI, errUI = pcall(buildUI)
 if not okUI then
     log("UI erro: " .. tostring(errUI))
@@ -2039,6 +2123,14 @@ if not okUI then
     pcall(showError, errUI)
 else
     log("UI ok")
+    if Store.Get("auto_loader", false) then
+        local saved = Store.Get("cfg_saved", nil)
+        if type(saved) == "table" and saved.autoStart ~= false then
+            task.delay(5, function()
+                if not Farm.running then S.farm = true; Farm.StartLoop(Farm.cfg) end
+            end)
+        end
+    end
     task.defer(function()
         local okD, dbg = pcall(function() return UI.Window:Debug() end)
         if not okD then log("debug falhou: " .. tostring(dbg)); return end
