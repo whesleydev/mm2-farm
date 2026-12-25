@@ -202,14 +202,12 @@ plr.CharacterAdded:Connect(function(c)
     local h = c:FindFirstChildOfClass("Humanoid"); if h then h.WalkSpeed = S.walkSpeed; h.JumpPower = S.jumpPower end
 end)
 
-RunService.Stepped:Connect(function()
-    local active = S.noclip or (S.autoNoclip and (S.farm or S.flyCoins))
+RunService.Heartbeat:Connect(function()
+    local active = S.noclip or S.autoNoclip or S.farm or S.flyCoins
     if not active then return end
     local c = char(); if not c then return end
     for _, p in ipairs(c:GetDescendants()) do
-        if p:IsA("BasePart") then
-            if p.CanCollide then p.CanCollide = false end
-        end
+        if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
     end
 end)
 
@@ -444,17 +442,35 @@ local function activateAll()
         if t:IsA("Tool") then pcall(function() t:Activate() end) end
     end
 end
+local function isGunTool(t)
+    if not t then return false end
+    local n = t.Name:lower()
+    return n:find("gun") or n:find("revolver") or n:find("pistol")
+end
+local function aimAt(pos)
+    local cam = Workspace.CurrentCamera
+    if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos) end
+end
+-- modo arma: mantém distância (kite) e mira na cabeça; faca: cola no alvo
 local function attackRoot(root)
     local r = hrp(); if not r or not root or not root.Parent then return end
-    equipByName({"Knife","Gun","Revolver","Pistol"})
+    local tool = equipByName({"Knife","Gun","Revolver","Pistol"})
+    local gun = isGunTool(tool)
     local t0 = os.clock()
-    while root.Parent and os.clock() - t0 < 3 do
+    while root.Parent and os.clock() - t0 < 6 do
         local rr = hrp(); if not rr then break end
-        local off = rr.Position - root.Position
+        local head = root.Parent and root.Parent:FindFirstChild("Head")
+        local target = head and head.Position or root.Position
+        local off = rr.Position - target
         local dir = (off.Magnitude > 0.1) and off.Unit or Vector3.new(0, 0, 1)
-        rr.CFrame = CFrame.new(root.Position + dir * 2.5)
+        if gun then
+            rr.CFrame = CFrame.new(target + dir * 14)
+        else
+            rr.CFrame = CFrame.new(target + dir * 2.5)
+        end
+        aimAt(target)
         activateAll()
-        task.wait(0.1)
+        task.wait(gun and 0.04 or 0.08)
     end
 end
 
