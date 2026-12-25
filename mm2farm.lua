@@ -28,6 +28,7 @@ local S = {
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false, espPlayers = false,
     safeFarm = true, hiding = false, dangerRadius = 55,
+    underFarm = false, underDepth = 14, flyPose = true,
 }
 
 -- ================= TRANSLATIONS =================
@@ -341,31 +342,44 @@ local function smartGo(part)
 
     h.PlatformStand = true
     h.WalkSpeed = 0
+
+    local function targetPos()
+        if S.underFarm then
+            local baseY = (lastSafe and lastSafe.Position.Y) or part.Position.Y
+            return Vector3.new(part.Position.X, baseY - (S.underDepth or 14), part.Position.Z)
+        end
+        return part.Position
+    end
+
     local conn
     local moving = true
     conn = RunService.RenderStepped:Connect(function(dt)
         if not moving then return end
         local cur = hrp()
         if not cur or not part.Parent then moving = false; return end
-        local delta = part.Position - cur.Position
+        local tp = targetPos()
+        local delta = tp - cur.Position
         local dist = delta.Magnitude
         cur.Velocity = Vector3.zero
         if dist <= 2.5 then return end
         local jitter = 0.96 + math.random() * 0.08
-        cur.CFrame = CFrame.new(cur.Position + delta.Unit * math.min(S.flySpeed * jitter * dt, dist))
+        local newPos = cur.Position + delta.Unit * math.min(S.flySpeed * jitter * dt, dist)
+        local look = CFrame.lookAt(newPos, newPos + (delta.Unit))
+        if S.flyPose then look = look * CFrame.Angles(-math.pi / 2, 0, 0) end
+        cur.CFrame = look
     end)
 
     local start = os.clock()
     while S.farm and os.clock() - start < 6 do
         local cur = hrp()
         if not cur or not part.Parent then break end
-        local dist = (part.Position - cur.Position).Magnitude
-        if dist < cr then
+        local realDist = (part.Position - cur.Position).Magnitude
+        if realDist < cr then
             tryCollect(part)
             task.wait(0.05)
             if not part.Parent then break end
         end
-        if dist < 3 then tryCollect(part); break end
+        if realDist < 3 then tryCollect(part); break end
         task.wait(0.03)
     end
     moving = false
@@ -676,7 +690,6 @@ local function buildUI()
     fg:AddSlider("Range", { Title = tr("range"), Min = 40, Max = 400, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
     fg:AddSlider("Collect", { Title = "Raio de coleta", Min = 5, Max = 60, Default = S.collectRadius, Rounding = 0 }):OnChanged(function(v) S.collectRadius = v end)
     local fr = Tabs.Farm:AddSection("+")
-    fr:AddToggle("SafeFarm", { Title = "Safe Farm (esconder do assassino)", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     fr:AddButton({ Title = tr("start"), Callback = function() if S.farm then return end S.farm = true; log("farm on"); task.spawn(farmLoop) end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
 
@@ -693,6 +706,13 @@ local function buildUI()
         S.flyCoins = v
         if v then task.spawn(function() while S.flyCoins do local c = nearestCoin(); if c then flyTo(c, function() return S.flyCoins end) end; task.wait(0.1) end end) end
     end)
+    xg:AddToggle("Pose", { Title = "Pose de voo (deitado)", Default = S.flyPose }):OnChanged(function(v) S.flyPose = v end)
+
+    local xp = Tabs.Misc:AddSection("Proteção (assassino)")
+    xp:AddToggle("UnderFarm", { Title = "Farm por baixo (coletar sob o mapa)", Default = S.underFarm }):OnChanged(function(v) S.underFarm = v end)
+    xp:AddSlider("UnderDepth", { Title = "Profundidade (por baixo)", Min = 6, Max = 40, Default = S.underDepth, Rounding = 0 }):OnChanged(function(v) S.underDepth = v end)
+    xp:AddToggle("SafeFarm", { Title = "Esconder quando assassino perto", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
+    xp:AddSlider("Danger", { Title = "Raio de perigo", Min = 20, Max = 120, Default = S.dangerRadius, Rounding = 0 }):OnChanged(function(v) S.dangerRadius = v end)
 
     -- ANTI
     local ag = Tabs.Anti:AddSection(tr("anti"))
