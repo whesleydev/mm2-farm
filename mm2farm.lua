@@ -381,7 +381,7 @@ local function smartGo(part)
     end)
 
     local start = os.clock()
-    while S.farm and os.clock() - start < 8 do
+    while S.farm and S.roundActive and os.clock() - start < 8 do
         local cur = hrp()
         if not cur or not part.Parent then break end
         local realDist = (part.Position - cur.Position).Magnitude
@@ -573,9 +573,20 @@ local function updateDanger()
     return (d < 14) or ((S.threatStrikes or 0) >= 3)
 end
 
+local function hasCoins()
+    for part in pairs(coins) do if part.Parent then return true end end
+    return false
+end
+local function inRound()
+    if hasCoins() then return true end
+    if next(murdererRoots()) then return true end
+    if myRole() ~= "Inocente" then return true end
+    return false
+end
+
 local function farmLoop()
     if not S.savePoint then pcall(saveTop) end
-    while S.farm do
+    while S.farm and S.roundActive do
         local danger = S.safeFarm and updateDanger()
         if danger then
             if not smartSave() then task.wait(0.15) end
@@ -586,6 +597,28 @@ local function farmLoop()
         end
     end
 end
+
+-- supervisor: espera a partida começar (lobby -> sorteio -> round) e farma sozinho
+task.spawn(function()
+    while task.wait(1) do
+        if S.farm then
+            local ready = inRound()
+            if ready then S.roundMiss = 0 else S.roundMiss = (S.roundMiss or 0) + 1 end
+            if ready and not S.roundActive then
+                S.roundActive = true
+                S.savePoint = nil; S.saveCooldown = 0; S.threatLast = nil; S.threatStrikes = 0
+                S.method = "Fly"; S.noclip = true; S.autoNoclip = true
+                task.spawn(farmLoop)
+                log("round detectado: farm iniciado")
+            elseif S.roundActive and (S.roundMiss or 0) >= 4 then
+                S.roundActive = false
+                log("fora de round: aguardando")
+            end
+        else
+            S.roundActive = false; S.roundMiss = 0
+        end
+    end
+end)
 
 -- ESP
 local espFolder = Instance.new("Folder"); espFolder.Name = "NyxESP"; espFolder.Parent = Workspace
@@ -837,13 +870,10 @@ local function buildUI()
     local fg = Tabs.Farm:AddSection(tr("farm"))
     fg:AddParagraph({ Title = "Farm inteligente", Content = "Liga e vai.\nFly + rota inteligente + noclip + safe, velocidade e coleta já otimizadas (sem ban/kick)." })
     local fr = Tabs.Farm:AddSection("+")
-    fr:AddButton({ Title = tr("start"), Callback = function()
-        if S.farm then return end
-        S.method = "Fly"; S.noclip = true; S.autoNoclip = true
-        S.savePoint = nil; S.saveCooldown = 0; S.threatLast = nil; S.threatStrikes = 0
-        S.farm = true; log("farm on"); task.spawn(farmLoop)
-    end })
-    fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
+    fr:AddToggle("AutoFarm", { Title = "Auto Farm", Default = S.farm }):OnChanged(function(v)
+        S.farm = v
+        log(v and "auto farm on" or "auto farm off")
+    end)
 
     -- MOV
     local mg = Tabs.Mov:AddSection(tr("mov"))
