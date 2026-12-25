@@ -20,14 +20,14 @@ local rolesSnapshot
 
 -- ================= STATE =================
 local S = {
-    lang = "pt", theme = "Dark", scale = 0.9, acrylic = true,
+    lang = "pt", theme = "Dark", scale = 1, acrylic = true,
     farm = false, flyCoins = false, method = "Fly",
-    range = 60, delay = 0.15, flySpeed = 90, collectRadius = 12,
+    range = 200, delay = 0.05, flySpeed = 180, collectRadius = 20,
     esp = false, noclip = true, autoNoclip = true,
-    walkSpeed = 20, jumpPower = 50, fullbright = false,
+    walkSpeed = 20, jumpPower = 50,
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false, espPlayers = false,
-    safeFarm = false, hiding = false, dangerRadius = 50, recommended = false,
+    safeFarm = true, hiding = false, dangerRadius = 55,
 }
 
 -- ================= TRANSLATIONS =================
@@ -208,7 +208,6 @@ RunService.Stepped:Connect(function()
     for _, p in ipairs(c:GetDescendants()) do
         if p:IsA("BasePart") then
             if p.CanCollide then p.CanCollide = false end
-            if p.CanTouch then p.CanTouch = false end
         end
     end
 end)
@@ -307,8 +306,9 @@ local function pickSmart()
         local p = info.part
         if not (blacklist[p] and blacklist[p] > now) then
             local nei = 0
+            local nb = math.max(12, S.collectRadius or 20)
             for _, o in ipairs(list) do
-                if (o.part.Position - p.Position).Magnitude <= 25 then nei = nei + 1 end
+                if (o.part.Position - p.Position).Magnitude <= nb then nei = nei + 1 end
             end
             local score = (nei + 1) / (info.dist + 10)
             if not bestScore or score > bestScore then bestScore = score; best = p end
@@ -319,10 +319,12 @@ end
 
 local function nearestCoin() local l = getCoins(); return l[1] and l[1].part or nil end
 
--- movimento + coleta: TP, Walk ou Fly, coletando no raio (firetouch)
+-- movimento suave (RenderStepped) + coleta no raio/encostando
 local function smartGo(part)
     local h = hum(); local r = hrp(); if not h or not r then return end
-    local cr = math.max(3.5, S.collectRadius or 12)
+    local cr = math.max(4, S.collectRadius or 20)
+    r.CanTouch = true
+    r.CanCollide = false
 
     if S.method == "TP" then
         pcall(function() r.CFrame = CFrame.new(part.Position + Vector3.new(0, 2.5, 0)) end)
@@ -338,34 +340,38 @@ local function smartGo(part)
     end
 
     h.PlatformStand = true
-    local lastPos = r.Position
-    local acc, start = 0, os.clock()
-    local reached = false
-    while S.farm do
-        local cur = hrp(); if not cur or not part.Parent then reached = true; break end
-        local dir = part.Position - cur.Position
-        local dist = dir.Magnitude
+    h.WalkSpeed = 0
+    local conn
+    local moving = true
+    conn = RunService.RenderStepped:Connect(function(dt)
+        if not moving then return end
+        local cur = hrp()
+        if not cur or not part.Parent then moving = false; return end
+        local delta = part.Position - cur.Position
+        local dist = delta.Magnitude
+        cur.Velocity = Vector3.zero
+        if dist <= 2.5 then return end
+        local jitter = 0.96 + math.random() * 0.08
+        cur.CFrame = CFrame.new(cur.Position + delta.Unit * math.min(S.flySpeed * jitter * dt, dist))
+    end)
+
+    local start = os.clock()
+    while S.farm and os.clock() - start < 6 do
+        local cur = hrp()
+        if not cur or not part.Parent then break end
+        local dist = (part.Position - cur.Position).Magnitude
         if dist < cr then
             tryCollect(part)
-            task.wait(0.06)
-            if not part.Parent then reached = true; break end
+            task.wait(0.05)
+            if not part.Parent then break end
         end
-        if dist < 3.5 then tryCollect(part); reached = true; break end
-        local dt = task.wait(0.02)
-        local jitter = 0.92 + math.random() * 0.16
-        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * jitter * dt, dist)
-        acc = acc + dt
-        if acc >= 0.5 then
-            if (cur.Position - lastPos).Magnitude < 2 then
-                cur.CFrame = cur.CFrame + Vector3.new(0, 5, 0)
-            end
-            lastPos = cur.Position
-            acc = 0
-        end
-        if os.clock() - start > 5 then blacklist[part] = tick() + 20; break end
+        if dist < 3 then tryCollect(part); break end
+        task.wait(0.03)
     end
-    if reached then blacklist[part] = tick() + 1.5 end
-    h.PlatformStand = false
+    moving = false
+    if conn then conn:Disconnect() end
+    if h then h.PlatformStand = false; h.WalkSpeed = S.walkSpeed end
+    if not part.Parent then blacklist[part] = tick() + 1.5 end
 end
 
 -- safe farm: achar assassino e esconder embaixo do mapa
@@ -570,27 +576,6 @@ local function applyAntiKick()
     end)
 end
 
-local function applyFullbright(on)
-    if on then
-        Lighting.Brightness = 3; Lighting.ClockTime = 14; Lighting.GlobalShadows = false; Lighting.FogEnd = 100000
-    else
-        Lighting.Brightness = 2; Lighting.GlobalShadows = true
-    end
-end
-
--- preset recomendado: tudo que deixa o farm rapido e safe
-local function applyRecommended(v)
-    S.recommended = v
-    if v then
-        S.method = "Fly"; S.range = 200; S.delay = 0.05; S.flySpeed = 180; S.collectRadius = 20
-        S.noclip = true; S.autoNoclip = true
-        S.antiVoid = true; S.antiAfk = true; S.antiRagdoll = true; S.antiFreeze = true; S.antiKick = true
-        S.safeFarm = true; S.dangerRadius = 55
-        applyAntiKick()
-        log("config recomendada aplicada")
-    end
-end
-
 -- roles
 local function toolHas(p, kws)
     local c = p.Character; local bp = p:FindFirstChild("Backpack")
@@ -691,7 +676,6 @@ local function buildUI()
     fg:AddSlider("Range", { Title = tr("range"), Min = 40, Max = 400, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
     fg:AddSlider("Collect", { Title = "Raio de coleta", Min = 5, Max = 60, Default = S.collectRadius, Rounding = 0 }):OnChanged(function(v) S.collectRadius = v end)
     local fr = Tabs.Farm:AddSection("+")
-    fr:AddToggle("Recommended", { Title = "Config Recomendada", Default = S.recommended }):OnChanged(applyRecommended)
     fr:AddToggle("SafeFarm", { Title = "Safe Farm (esconder do assassino)", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     fr:AddButton({ Title = tr("start"), Callback = function() if S.farm then return end S.farm = true; log("farm on"); task.spawn(farmLoop) end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
@@ -700,8 +684,6 @@ local function buildUI()
     local mg = Tabs.Mov:AddSection(tr("mov"))
     mg:AddSlider("WS", { Title = tr("walkspeed"), Min = 16, Max = 150, Default = S.walkSpeed, Rounding = 0 }):OnChanged(function(v) S.walkSpeed = v; local h = hum(); if h then h.WalkSpeed = v end end)
     mg:AddSlider("JP", { Title = tr("jump"), Min = 50, Max = 200, Default = S.jumpPower, Rounding = 0 }):OnChanged(function(v) S.jumpPower = v; local h = hum(); if h then h.JumpPower = v end end)
-    local mr = Tabs.Mov:AddSection("+")
-    mr:AddToggle("FB", { Title = tr("fullbright"), Default = S.fullbright }):OnChanged(function(v) S.fullbright = v; applyFullbright(v) end)
 
     -- MISC
     local xg = Tabs.Misc:AddSection("Misc")
@@ -751,12 +733,6 @@ local function buildUI()
             S.lang = code
             task.defer(function() destroyUI(); task.wait(0.3); buildUI() end)
         end
-    end)
-
-    local sizeNames = { tr("small"), tr("medium"), tr("large") }
-    cg:AddDropdown("Size", { Title = tr("size"), Values = sizeNames, Default = tr("medium") }):OnChanged(function(v)
-        if v == tr("small") then S.scale = 0.8 elseif v == tr("large") then S.scale = 1.1 else S.scale = 0.95 end
-        applyScale()
     end)
 
     local cr = Tabs.Config:AddSection("+")
