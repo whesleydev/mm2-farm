@@ -23,7 +23,7 @@ local rolesSnapshot
 local S = {
     lang = "pt", theme = "Dark", scale = 1, acrylic = true,
     farm = false, flyCoins = false, method = "Fly",
-    range = 200, delay = 0.05, flySpeed = 180, collectRadius = 20,
+    range = 250, delay = 0.05, flySpeed = 120, collectRadius = 22,
     esp = false, noclip = true, autoNoclip = true,
     walkSpeed = 20, jumpPower = 50,
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
@@ -788,15 +788,15 @@ local function buildUI()
         Config = Window:AddTab({ Title = tr("config"), Icon = "settings" }),
     }
 
-    -- FARM (básico: velocidade, delay, método; o resto é automático)
+    -- FARM (liga e vai: tudo otimizado por padrão)
     local fg = Tabs.Farm:AddSection(tr("farm"))
-    fg:AddDropdown("Method", { Title = tr("method"), Values = {"Fly","Walk","TP"}, Default = S.method }):OnChanged(function(v) S.method = v end)
-    fg:AddInput("Speed", { Title = "Velocidade", Default = tostring(S.flySpeed), Placeholder = "ex: 180" }):OnChanged(function(v) local n = tonumber(v); if n then S.flySpeed = n end end)
-    fg:AddInput("Delay", { Title = tr("delay"), Default = tostring(S.delay), Placeholder = "ex: 0.05" }):OnChanged(function(v) local n = tonumber(v); if n then S.delay = n end end)
-    fg:AddInput("Range", { Title = tr("range"), Default = tostring(S.range), Placeholder = "ex: 200" }):OnChanged(function(v) local n = tonumber(v); if n then S.range = n end end)
-    fg:AddInput("Collect", { Title = "Raio de coleta", Default = tostring(S.collectRadius), Placeholder = "ex: 20" }):OnChanged(function(v) local n = tonumber(v); if n then S.collectRadius = n end end)
+    fg:AddParagraph({ Title = "Farm inteligente", Content = "Liga e vai.\nFly + rota inteligente + noclip + safe, velocidade e coleta já otimizadas (sem ban/kick)." })
     local fr = Tabs.Farm:AddSection("+")
-    fr:AddButton({ Title = tr("start"), Callback = function() if S.farm then return end S.farm = true; log("farm on"); task.spawn(farmLoop) end })
+    fr:AddButton({ Title = tr("start"), Callback = function()
+        if S.farm then return end
+        S.method = "Fly"; S.noclip = true; S.autoNoclip = true
+        S.farm = true; log("farm on"); task.spawn(farmLoop)
+    end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
 
     -- MOV
@@ -813,6 +813,14 @@ local function buildUI()
         if v then task.spawn(function() while S.flyCoins do local c = nearestCoin(); if c then flyTo(c, function() return S.flyCoins end) end; task.wait(0.1) end end) end
     end)
     xg:AddToggle("Pose", { Title = "Pose de voo (deitado)", Default = S.flyPose }):OnChanged(function(v) S.flyPose = v end)
+
+    local xcfg = Tabs.Misc:AddSection("Configurações (indisponível no momento)")
+    xcfg:AddParagraph({ Title = "Indisponível no momento", Content = "O farm usa padrões otimizados automaticamente. Ajustes manuais ficam desativados por enquanto." })
+    xcfg:AddDropdown("Method", { Title = tr("method"), Values = {"Fly","Walk","TP"}, Default = S.method }):OnChanged(function(v) S.method = v end)
+    xcfg:AddInput("Speed", { Title = "Velocidade", Default = tostring(S.flySpeed), Placeholder = "ex: 120" }):OnChanged(function(v) local n = tonumber(v); if n then S.flySpeed = n end end)
+    xcfg:AddInput("Delay", { Title = tr("delay"), Default = tostring(S.delay), Placeholder = "ex: 0.05" }):OnChanged(function(v) local n = tonumber(v); if n then S.delay = n end end)
+    xcfg:AddInput("Range", { Title = tr("range"), Default = tostring(S.range), Placeholder = "ex: 250" }):OnChanged(function(v) local n = tonumber(v); if n then S.range = n end end)
+    xcfg:AddInput("Collect", { Title = "Raio de coleta", Default = tostring(S.collectRadius), Placeholder = "ex: 22" }):OnChanged(function(v) local n = tonumber(v); if n then S.collectRadius = n end end)
 
     local xp = Tabs.Misc:AddSection("Proteção (assassino)")
     xp:AddToggle("UnderFarm", { Title = "Farm por baixo (coletar sob o mapa)", Default = S.underFarm }):OnChanged(function(v) S.underFarm = v end)
