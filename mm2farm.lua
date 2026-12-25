@@ -150,7 +150,7 @@ local function isCollectible(o)
     local n = o.Name:lower()
     if o:IsA("BasePart") then
         if n:find("coin", 1, true) or n:find("drop", 1, true) or n:find("pickup", 1, true)
-            or n:find("cash", 1, true) or n:find("money", 1, true) or n:find("token", 1, true) then return true end
+            or n:find("cash", 1, true) or n:find("money", 1, true) then return true end
         local par = o.Parent
         for _ = 1, 3 do
             if not par then break end
@@ -158,11 +158,8 @@ local function isCollectible(o)
             if pn:find("coin", 1, true) or pn:find("drop", 1, true) or pn:find("pickup", 1, true) then return true end
             par = par.Parent
         end
-        local ok, has = pcall(function()
-            return o:GetAttribute("CoinValue") ~= nil or o:GetAttribute("Value") ~= nil
-        end)
+        local ok, has = pcall(function() return o:GetAttribute("CoinValue") ~= nil end)
         if ok and has then return true end
-        if o:FindFirstChildOfClass("ProximityPrompt") then return true end
         return false
     end
     if o:IsA("Model") then
@@ -192,6 +189,7 @@ local function coinList()
         seen[part] = true
         table.insert(out, { obj = o, part = part })
     end
+    local map = findMap()
     local cont = coinContainer()
     if cont then
         pcall(function()
@@ -199,14 +197,14 @@ local function coinList()
                 if isCollectible(d) then add(d) end
             end
         end)
-    end
-    if #out == 0 then
-        pcall(function()
-            for _, d in ipairs(Workspace:GetDescendants()) do
-                if #out > 250 then break end
-                if isCollectible(d) then add(d) end
-            end
-        end)
+        if #out == 0 then
+            pcall(function()
+                for _, d in ipairs(map:GetDescendants()) do
+                    if #out > 250 then break end
+                    if isCollectible(d) then add(d) end
+                end
+            end)
+        end
     end
     return out
 end
@@ -222,6 +220,7 @@ end
 
 local function fastCoins()
     local cont = coinContainer()
+    if not cont then return {} end
     if cont then
         local out = {}
         local ok = pcall(function()
@@ -327,6 +326,7 @@ local Farm = {
 }
 
 function Farm.PhysicalCoins()
+    if not findMap() then return false, "lobby: esperando partida" end
     local list = collectibles()
     if #list == 0 then return false, "sem moedas" end
     local root = hrp()
