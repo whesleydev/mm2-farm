@@ -1511,7 +1511,7 @@ end
 -- ============================================================
 -- UI
 -- ============================================================
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@776e7fb69dfbd9147ba0865c69966da28c4f148b/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@57b9a030d8539067f16eb7532a267ef8aadbb24c/nyxui.lua"
 
 local function loadLib()
     local urls = {
