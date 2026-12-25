@@ -1,5 +1,5 @@
 --[[
-    Nyx Hub | MM2 Mobile  (Fluent, single file)
+    Nyx Hub | MM2 Mobile  (NyxUI, single file)
     loadstring(game:HttpGet("https://is.gd/yCxCCR"))()
 ]]
 
@@ -21,7 +21,7 @@ local rolesSnapshot
 
 -- ================= STATE =================
 local S = {
-    lang = "pt", theme = "Dark", scale = 1, acrylic = true,
+    lang = "pt", theme = "Nyx", scale = 1, acrylic = true,
     farm = false, flyCoins = false, method = "Fly",
     range = 250, delay = 0.05, flySpeed = 120, collectRadius = 22,
     esp = false, noclip = true, autoNoclip = true,
@@ -29,7 +29,7 @@ local S = {
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false, espPlayers = false,
     safeFarm = true, hiding = false, dangerRadius = 55,
-    underFarm = false, underDepth = 14, flyPose = true,
+    underFarm = false, underDepth = 14,
 }
 
 -- ================= TRANSLATIONS =================
@@ -141,36 +141,6 @@ local function upvals(f)
     return t
 end
 
-local function injectThemes(Fluent)
-    local ok = pcall(function()
-        local creator
-        for _, uv in ipairs(upvals(Fluent.SetTheme)) do
-            if type(uv[2]) == "table" and type(uv[2].GetThemeProperty) == "function" then creator = uv[2] end
-        end
-        assert(creator, "creator")
-        local themes
-        for _, uv in ipairs(upvals(creator.GetThemeProperty)) do
-            if type(uv[2]) == "table" and uv[2].Names then themes = uv[2] end
-        end
-        assert(themes, "themes")
-        local base = themes.Dark
-        for _, def in ipairs(CUSTOM_THEMES) do
-            if not themes[def.name] then
-                local t = {}
-                for k, v in pairs(base) do t[k] = v end
-                t.Name = def.name
-                t.Accent = def.accent
-                t.SliderRail = def.accent
-                t.ToggleToggled = def.accent
-                t.Tab = def.accent
-                themes[def.name] = t
-                table.insert(themes.Names, def.name)
-            end
-        end
-    end)
-    return ok
-end
-
 -- ================= LOGIC (once) =================
 local lastSafe = nil
 local voidStrikes = 0
@@ -248,7 +218,7 @@ local function flyTo(part, keepGoing)
     h.PlatformStand = true
     while keepGoing() do
         local cur = hrp(); if not cur or not part.Parent then break end
-        local dir = part.Position - cur.Position
+        local dir = (getPos(part) or cur.Position) - cur.Position
         local dist = dir.Magnitude
         if dist < 3 then break end
         local dt = task.wait(0.02)
@@ -260,30 +230,61 @@ end
 
 local function walkTo(part, keepGoing)
     local h = hum(); if not h then return end
-    h:MoveTo(part.Position)
+    local pos = getPos(part); if not pos then return end
+    h:MoveTo(pos)
     while keepGoing() do
         local r = hrp(); if not r or not part.Parent then break end
-        if (r.Position - part.Position).Magnitude < 4 then break end
+        local p2 = getPos(part); if not p2 then break end
+        if (r.Position - p2).Magnitude < 4 then break end
         task.wait(0.1)
     end
 end
 
--- cache de moedas (evita varrer Workspace toda hora -> sem lag)
-local coins = {}
-local function trackCoin(o)
-    if o:IsA("BasePart") and o.Name:lower():find("coin") then coins[o] = true end
+-- moedas reais: workspace.<Mapa>.CoinContainer.Coin_Server (BasePart)
+local function findMap()
+    for _, v in ipairs(Workspace:GetChildren()) do
+        if v:IsA("Model") and v.Name ~= "Lobby" then
+            if v:FindFirstChild("CoinContainer") or v:FindFirstChild("Coin_Container") then return v end
+        end
+    end
 end
-for _, o in ipairs(Workspace:GetDescendants()) do trackCoin(o) end
-Workspace.DescendantAdded:Connect(trackCoin)
-
+local function coinContainer()
+    local m = findMap(); if not m then return nil end
+    return m:FindFirstChild("CoinContainer") or m:FindFirstChild("Coin_Container")
+end
+local function getPos(o)
+    if not o then return nil end
+    if o:IsA("BasePart") then return o.Position end
+    local ok, piv = pcall(function() return o:GetPivot().Position end)
+    return ok and piv or nil
+end
+local function isCoin(o)
+    if not o or not o.Parent then return false end
+    if not o:IsA("BasePart") then return false end
+    if not (o.Name == "Coin_Server" or o.Name:lower():find("coin")) then return false end
+    return o:FindFirstChild("CoinVisual") ~= nil or o:FindFirstChildWhichIsA("TouchTransmitter") ~= nil
+end
+local function coinList()
+    local out = {}
+    local cont = coinContainer()
+    if cont then
+        for _, o in ipairs(cont:GetChildren()) do
+            if isCoin(o) then table.insert(out, o) end
+        end
+    else
+        for _, o in ipairs(Workspace:GetDescendants()) do
+            if isCoin(o) then table.insert(out, o) end
+        end
+    end
+    return out
+end
 local function getCoins()
     local list = {}; local r = hrp(); if not r then return list end
-    for part in pairs(coins) do
-        if part.Parent then
-            local d = (part.Position - r.Position).Magnitude
-            if d <= S.range then list[#list+1] = {part = part, dist = d} end
-        else
-            coins[part] = nil
+    for _, part in ipairs(coinList()) do
+        local pos = getPos(part)
+        if pos then
+            local d = (pos - r.Position).Magnitude
+            if d <= S.range then list[#list+1] = {part = part, dist = d, pos = pos} end
         end
     end
     table.sort(list, function(a,b) return a.dist < b.dist end)
@@ -291,23 +292,18 @@ local function getCoins()
     return list
 end
 
--- coleta real: firetouchinterest (funciona a distancia dentro do raio)
+-- coleta: encosta + move a moeda pro corpo (funciona nos 4 metodos conhecidos)
 local function tryCollect(part)
     local r = hrp(); if not r or not part or not part.Parent then return false end
-    local ok = pcall(function()
-        if firetouchinterest then
-            firetouchinterest(r, part, 0)
-            task.wait()
-            firetouchinterest(r, part, 1)
-        elseif firetouchinterest_unsafe then
-            firetouchinterest_unsafe(r, part, 0)
-            task.wait()
-            firetouchinterest_unsafe(r, part, 1)
+    pcall(function()
+        if part:IsA("BasePart") then
+            local f = firetouchinterest or firetouchinterest_unsafe
+            if f then f(r, part, 0); task.wait(); f(r, part, 1) end
+            part.CFrame = r.CFrame
         else
-            error("no firetouch")
+            part:PivotTo(r.CFrame)
         end
     end)
-    if not ok then pcall(function() part.CFrame = r.CFrame end) end
     return true
 end
 local blacklist = {}
@@ -324,7 +320,8 @@ local function pickSmart()
             local nei = 0
             local nb = math.max(12, S.collectRadius or 20)
             for _, o in ipairs(list) do
-                if (o.part.Position - p.Position).Magnitude <= nb then nei = nei + 1 end
+                local op = o.pos or getPos(o.part)
+                if op and (op - info.pos).Magnitude <= nb then nei = nei + 1 end
             end
             local score = (nei + 1) / (info.dist + 10)
             if not bestScore or score > bestScore then bestScore = score; best = p end
@@ -342,8 +339,9 @@ local function smartGo(part)
     r.CanTouch = true
     r.CanCollide = false
 
+    local basePos = getPos(part) or r.Position
     if S.method == "TP" then
-        pcall(function() r.CFrame = CFrame.new(part.Position + Vector3.new(0, 2.5, 0)) end)
+        pcall(function() r.CFrame = CFrame.new(basePos + Vector3.new(0, 2.5, 0)) end)
         tryCollect(part); task.wait(0.05); tryCollect(part)
         blacklist[part] = tick() + 1.5
         return
@@ -360,11 +358,12 @@ local function smartGo(part)
     h.AutoRotate = false
 
     local function targetPos()
+        local p = getPos(part) or basePos
         if S.underFarm then
-            local baseY = (lastSafe and lastSafe.Position.Y) or part.Position.Y
-            return Vector3.new(part.Position.X, baseY - (S.underDepth or 14), part.Position.Z)
+            local baseY = (lastSafe and lastSafe.Position.Y) or p.Y
+            return Vector3.new(p.X, baseY - (S.underDepth or 14), p.Z)
         end
-        return part.Position
+        return p
     end
 
     -- voo por velocidade: contínuo, atravessa tudo (noclip), rápido
@@ -381,12 +380,7 @@ local function smartGo(part)
             cur.AssemblyLinearVelocity = Vector3.zero
             return
         end
-        local spd = S.flySpeed
-        if S.flyPose then
-            local look = CFrame.lookAt(cur.Position, cur.Position + delta.Unit)
-            cur.CFrame = look * CFrame.Angles(-math.pi / 2, 0, 0)
-        end
-        cur.AssemblyLinearVelocity = delta.Unit * spd
+        cur.AssemblyLinearVelocity = delta.Unit * S.flySpeed
         local ch = char()
         if ch then
             for _, p in ipairs(ch:GetDescendants()) do
@@ -399,7 +393,9 @@ local function smartGo(part)
     while S.farm and S.roundActive and os.clock() - start < 8 do
         local cur = hrp()
         if not cur or not part.Parent then break end
-        local realDist = (part.Position - cur.Position).Magnitude
+        local pcur = getPos(part)
+        if not pcur then break end
+        local realDist = (pcur - cur.Position).Magnitude
         if realDist < cr then
             tryCollect(part)
             task.wait(0.05)
@@ -589,19 +585,31 @@ local function updateDanger()
 end
 
 local function hasCoins()
-    for part in pairs(coins) do if part.Parent then return true end end
-    return false
+    return #coinList() > 0
 end
 local function inRound()
+    if findMap() then return true end
     if hasCoins() then return true end
     if next(murdererRoots()) then return true end
     if myRole() ~= "Inocente" then return true end
+    return false
+end
+local function bagFull()
+    local pg = plr:FindFirstChild("PlayerGui")
+    local mg = pg and pg:FindFirstChild("MainGUI")
+    local g = mg and mg:FindFirstChild("Game")
+    local cb = g and g:FindFirstChild("CoinBags")
+    if not cb then return false end
+    for _, d in ipairs(cb:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Name == "Coins" and d.Text == "40" then return true end
+    end
     return false
 end
 
 local function farmLoop()
     if not S.savePoint then pcall(saveTop) end
     while S.farm and S.roundActive do
+        if bagFull() then task.wait(1) else
         local danger = S.safeFarm and updateDanger()
         if danger then
             if not smartSave() then task.wait(0.15) end
@@ -609,6 +617,7 @@ local function farmLoop()
             local coin = pickSmart()
             if coin then pcall(smartGo, coin); task.wait(S.delay)
             else task.wait(0.25) end
+        end
         end
     end
 end
@@ -822,20 +831,21 @@ local function serverHop()
 end
 
 -- ================= UI BUILD =================
-local Fluent, Window, Tabs, playerPara
+local Lib, Window, Tabs, playerPara
 
-local function loadFluent()
-    local urls = {
-        "https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua",
-        "https://raw.githubusercontent.com/dawid-scripts/Fluent/master/main.lua",
-    }
-    local f
-    for _, u in ipairs(urls) do
+local LIB_URLS = {
+    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@ca59095e0258289871d3fb9ce9636efc758021ca/nyxui.lua",
+    "https://raw.githubusercontent.com/whesleydev/nyx-ui/main/nyxui.lua",
+}
+
+local function loadLib()
+    local l
+    for _, u in ipairs(LIB_URLS) do
         local ok, res = pcall(function() return loadstring(game:HttpGet(u))() end)
-        if ok and res then f = res; break end
+        if ok and res then l = res; break end
     end
-    assert(f, "Fluent nao carregou")
-    return f
+    assert(l, "NyxUI nao carregou")
+    return l
 end
 
 local function refreshPlayers()
@@ -857,34 +867,27 @@ local function refreshPlayers()
 end
 
 local function destroyUI()
-    if Fluent then pcall(function() Fluent:Destroy() end) end
+    if Window then pcall(function() Window:Destroy() end) end
     Window, Tabs, playerPara = nil, nil, nil
-    Fluent = nil
 end
 
 local function buildUI()
-    Fluent = loadFluent()
-    injectThemes(Fluent)
-
-    Window = Fluent:CreateWindow({
-        Title = "Nyx Hub", SubTitle = "mm2 - mobile",
-        TabWidth = 150, Size = UDim2.fromOffset(520, 350),
-        Acrylic = S.acrylic, Theme = S.theme, MinimizeKey = Enum.KeyCode.LeftControl,
-    })
+    Lib = loadLib()
+    Window = Lib:Window({ Title = "Nyx", Version = "v7.0", Subtitle = "mm2 - mobile", Theme = S.theme })
 
     Tabs = {
-        Farm   = Window:AddTab({ Title = tr("farm"),   Icon = "sprout" }),
-        Mov    = Window:AddTab({ Title = tr("mov"),    Icon = "move" }),
-        Anti   = Window:AddTab({ Title = tr("anti"),   Icon = "shield" }),
-        Player = Window:AddTab({ Title = tr("player"), Icon = "users" }),
-        Misc   = Window:AddTab({ Title = "Misc",       Icon = "wrench" }),
-        Config = Window:AddTab({ Title = tr("config"), Icon = "settings" }),
+        Farm   = Window:AddTab({ Title = tr("farm") }),
+        Mov    = Window:AddTab({ Title = tr("mov") }),
+        Anti   = Window:AddTab({ Title = tr("anti") }),
+        Player = Window:AddTab({ Title = tr("player") }),
+        Misc   = Window:AddTab({ Title = "Misc" }),
+        Config = Window:AddTab({ Title = tr("config") }),
     }
 
-    -- FARM (liga e vai: tudo otimizado por padrão)
-    local fg = Tabs.Farm:AddSection(tr("farm"))
-    fg:AddParagraph({ Title = "Farm inteligente", Content = "Liga e vai.\nFly + rota inteligente + noclip + safe, velocidade e coleta já otimizadas (sem ban/kick)." })
-    local fr = Tabs.Farm:AddSection("+")
+    -- FARM
+    local fg = Tabs.Farm:AddSection("Farm")
+    fg:AddParagraph({ Title = "Farm inteligente", Content = "Liga e vai.\nFly + rota inteligente + noclip + safe, velocidade e coleta ja otimizadas (sem ban/kick)." })
+    local fr = Tabs.Farm:AddSection("Auto")
     fr:AddToggle("AutoFarm", { Title = "Auto Farm", Default = S.farm }):OnChanged(function(v)
         S.farm = v
         log(v and "auto farm on" or "auto farm off")
@@ -903,20 +906,19 @@ local function buildUI()
         S.flyCoins = v
         if v then task.spawn(function() while S.flyCoins do local c = nearestCoin(); if c then flyTo(c, function() return S.flyCoins end) end; task.wait(0.1) end end) end
     end)
-    xg:AddToggle("Pose", { Title = "Pose de voo (deitado)", Default = S.flyPose }):OnChanged(function(v) S.flyPose = v end)
 
-    local xcfg = Tabs.Misc:AddSection("Configurações (indisponível no momento)")
-    xcfg:AddParagraph({ Title = "Indisponível no momento", Content = "O farm usa padrões otimizados automaticamente. Ajustes manuais ficam desativados por enquanto." })
+    local xcfg = Tabs.Misc:AddSection("Configuracoes (indisponivel no momento)")
+    xcfg:AddParagraph({ Title = "Indisponivel no momento", Content = "O farm usa padroes otimizados automaticamente." })
     xcfg:AddDropdown("Method", { Title = tr("method"), Values = {"Fly","Walk","TP"}, Default = S.method }):OnChanged(function(v) S.method = v end)
     xcfg:AddInput("Speed", { Title = "Velocidade", Default = tostring(S.flySpeed), Placeholder = "ex: 120" }):OnChanged(function(v) local n = tonumber(v); if n then S.flySpeed = n end end)
     xcfg:AddInput("Delay", { Title = tr("delay"), Default = tostring(S.delay), Placeholder = "ex: 0.05" }):OnChanged(function(v) local n = tonumber(v); if n then S.delay = n end end)
     xcfg:AddInput("Range", { Title = tr("range"), Default = tostring(S.range), Placeholder = "ex: 250" }):OnChanged(function(v) local n = tonumber(v); if n then S.range = n end end)
     xcfg:AddInput("Collect", { Title = "Raio de coleta", Default = tostring(S.collectRadius), Placeholder = "ex: 22" }):OnChanged(function(v) local n = tonumber(v); if n then S.collectRadius = n end end)
 
-    local xp = Tabs.Misc:AddSection("Proteção (assassino)")
+    local xp = Tabs.Misc:AddSection("Protecao (assassino)")
     xp:AddToggle("UnderFarm", { Title = "Farm por baixo (coletar sob o mapa)", Default = S.underFarm }):OnChanged(function(v) S.underFarm = v end)
     xp:AddInput("UnderDepth", { Title = "Profundidade (por baixo)", Default = tostring(S.underDepth), Placeholder = "ex: 14" }):OnChanged(function(v) local n = tonumber(v); if n then S.underDepth = n end end)
-    xp:AddToggle("SafeFarm", { Title = "Esconder quando assassino perto", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
+    xp:AddToggle("SafeFarm", { Title = "Teleportar quando assassino vem", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     xp:AddInput("Danger", { Title = "Raio de perigo", Default = tostring(S.dangerRadius), Placeholder = "ex: 55" }):OnChanged(function(v) local n = tonumber(v); if n then S.dangerRadius = n end end)
 
     local xc = Tabs.Misc:AddSection("Combate")
@@ -957,10 +959,8 @@ local function buildUI()
 
     -- CONFIG
     local cg = Tabs.Config:AddSection(tr("config"))
-    local themeNames = {}
-    for _, n in ipairs(Fluent.Themes) do table.insert(themeNames, n) end
-    cg:AddDropdown("Theme", { Title = tr("theme"), Values = themeNames, Default = S.theme }):OnChanged(function(v)
-        S.theme = v; pcall(function() Fluent:SetTheme(v) end)
+    cg:AddDropdown("Theme", { Title = tr("theme"), Values = Lib.Themes, Default = S.theme }):OnChanged(function(v)
+        S.theme = v; pcall(function() Window:SetTheme(v) end)
     end)
 
     local langNames, langMap = {}, {}
@@ -975,14 +975,14 @@ local function buildUI()
 
     local cr = Tabs.Config:AddSection("+")
     cr:AddToggle("Acrylic", { Title = tr("acrylic"), Default = S.acrylic }):OnChanged(function(v)
-        S.acrylic = v; pcall(function() Fluent:ToggleAcrylic(v) end)
+        S.acrylic = v; pcall(function() Window:SetGlass(v) end)
     end)
-    cr:AddButton({ Title = "Fechar / Close", Callback = function() pcall(function() Fluent:Destroy() end) end })
+    cr:AddButton({ Title = "Fechar / Close", Callback = function() pcall(function() Window:SetVisible(false) end) end })
 
     task.defer(function() refreshPlayers() end)
 end
 
--- loops for player refresh independent of rebuild
+-- refresh de players independente de rebuild
 task.spawn(function()
     while task.wait(2) do
         if playerPara then pcall(refreshPlayers) end
@@ -1004,9 +1004,9 @@ local function makeFloating()
     btn.Name = "Toggle"
     btn.Size = UDim2.new(0, 46, 0, 46)
     btn.Position = UDim2.new(0, 18, 0.5, -23)
-    btn.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+    btn.BackgroundColor3 = Color3.fromRGB(26, 16, 42)
     btn.Text = "N"
-    btn.TextColor3 = Color3.fromRGB(96, 205, 255)
+    btn.TextColor3 = Color3.fromRGB(168, 85, 247)
     btn.Font = Enum.Font.GothamBold
     btn.TextSize = 20
     btn.AutoButtonColor = false
@@ -1014,16 +1014,14 @@ local function makeFloating()
     btn.Draggable = true
     btn.Parent = sg
     Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(96, 205, 255)
-    stroke.Thickness = 1.5
-    stroke.Transparency = 0.4
-    stroke.Parent = btn
+    local st = Instance.new("UIStroke")
+    st.Color = Color3.fromRGB(168, 85, 247)
+    st.Thickness = 1.5
+    st.Transparency = 0.3
+    st.Parent = btn
 
     btn.MouseButton1Click:Connect(function()
-        if Fluent and Fluent.GUI then
-            Fluent.GUI.Enabled = not Fluent.GUI.Enabled
-        end
+        if Window then Window:SetVisible(not Window:IsVisible()) end
     end)
 end
 
