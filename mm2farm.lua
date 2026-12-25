@@ -551,18 +551,32 @@ local function smartSave()
     if not d or d > S.dangerRadius then return false end
     if (me.Position - S.savePoint).Magnitude < 8 then return false end
     pcall(function() me.CFrame = CFrame.new(S.savePoint) end)
-    S.saveCooldown = now + 3
+    S.saveCooldown = now + 5
     return true
+end
+
+-- perigo real: exige aproximação (não só proximidade) para não surtar com scripts
+local function updateDanger()
+    local d = nearestDangerDist()
+    if not d then
+        S.threatLast = nil; S.threatStrikes = 0; return false
+    end
+    if d > S.dangerRadius * 1.3 then
+        S.threatLast = d; S.threatStrikes = 0; return false
+    end
+    if S.threatLast and d < S.threatLast - 0.4 then
+        S.threatStrikes = (S.threatStrikes or 0) + 1
+    else
+        S.threatStrikes = math.max(0, (S.threatStrikes or 0) - 1)
+    end
+    S.threatLast = d
+    return (d < 14) or ((S.threatStrikes or 0) >= 3)
 end
 
 local function farmLoop()
     if not S.savePoint then pcall(saveTop) end
     while S.farm do
-        local danger = false
-        if S.safeFarm then
-            local d = nearestDangerDist()
-            if d and d < S.dangerRadius then danger = true end
-        end
+        local danger = S.safeFarm and updateDanger()
         if danger then
             if not smartSave() then task.wait(0.15) end
         else
@@ -826,7 +840,7 @@ local function buildUI()
     fr:AddButton({ Title = tr("start"), Callback = function()
         if S.farm then return end
         S.method = "Fly"; S.noclip = true; S.autoNoclip = true
-        S.savePoint = nil; S.saveCooldown = 0
+        S.savePoint = nil; S.saveCooldown = 0; S.threatLast = nil; S.threatStrikes = 0
         S.farm = true; log("farm on"); task.spawn(farmLoop)
     end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
