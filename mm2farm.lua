@@ -27,7 +27,6 @@ local S = {
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false,
     safeFarm = false, dangerRadius = 55,
     flyCoins = false, flySpeed = 80,
-    savePoint = nil, saveCooldown = 0, threatLast = nil, threatStrikes = 0,
     theme = "Nyx", glass = true,
 }
 
@@ -204,6 +203,15 @@ local function coinList()
     return out
 end
 
+local coinCache, coinCacheAt = {}, 0
+local function collectibles(force)
+    local now = os.clock()
+    if not force and (now - coinCacheAt) < 0.35 then return coinCache end
+    coinCache = coinList()
+    coinCacheAt = now
+    return coinCache
+end
+
 -- ============================================================
 -- MOVE
 -- ============================================================
@@ -270,35 +278,44 @@ local Farm = {
 }
 
 function Farm.PhysicalCoins()
-    local list = coinList()
+    local list = collectibles()
     if #list == 0 then return false, "sem moedas" end
     local root = hrp()
     if not root then return false, "sem personagem" end
+    local now = os.clock()
+    Farm.skip = Farm.skip or {}
     local best, bestD
     for _, entry in ipairs(list) do
-        local p = getPos(entry.part)
-        if p then
-            local d = (p - root.Position).Magnitude
-            if not bestD or d < bestD then best, bestD = entry, d end
+        local part = entry.part
+        if part and part.Parent and not (Farm.skip[part] and Farm.skip[part] > now) then
+            local p = getPos(part)
+            if p then
+                local d = (p - root.Position).Magnitude
+                if not bestD or d < bestD then best, bestD = entry, d end
+            end
         end
     end
-    if not best then return false, "sem posicao" end
+    if not best then return false, "esperando moeda" end
     local targetPos = getPos(best.part)
     if not targetPos then return false, "sem posicao" end
 
-    Move.FlyTo(targetPos, S.flySpeed, function()
-        if best.obj and best.obj.Parent then return getPos(best.part) end
-        return nil
-    end)
+    if bestD > 4 then
+        Move.FlyTo(targetPos, S.flySpeed, function()
+            if best.obj and best.obj.Parent then return getPos(best.part) end
+            return nil
+        end)
+    else
+        Move.Noclip(true)
+    end
 
-    for _ = 1, 3 do
+    for _ = 1, 2 do
         local cur = hrp(); if not cur then break end
         if not best.obj or not best.obj.Parent then return true end
         local p = getPos(best.part) or targetPos
         pcall(function() cur.CFrame = CFrame.new(p) end)
         pcall(function()
             local f = firetouchinterest
-            if f then f(cur, best.part, 0); task.wait(0.03); f(cur, best.part, 1) end
+            if f then f(cur, best.part, 0); task.wait(0.02); f(cur, best.part, 1) end
         end)
         pcall(function()
             local prompt = best.part:FindFirstChildOfClass("ProximityPrompt") or best.obj:FindFirstChildOfClass("ProximityPrompt")
@@ -307,9 +324,11 @@ function Farm.PhysicalCoins()
                 else prompt:InputHoldBegin(); task.wait(0.05); prompt:InputHoldEnd() end
             end
         end)
-        task.wait(0.1)
+        task.wait(0.08)
         if not best.obj.Parent then return true end
     end
+    Farm.skip[best.part] = os.clock() + 2
+    Farm.errors = Farm.errors + 1
     return false, "nao coletou"
 end
 
@@ -331,10 +350,10 @@ function Farm.StartLoop()
                     if ok then
                         Farm.actions = Farm.actions + 1
                         Farm.lastAction = "coletou"
-                        task.wait(0.03)
+                        task.wait(0.02)
                     else
                         Farm.lastAction = why or "procurando"
-                        task.wait(0.2)
+                        task.wait(0.12)
                     end
                 end
             end
@@ -353,7 +372,7 @@ end
 
 function Farm.Status()
     local n = 0
-    pcall(function() n = #coinList() end)
+    pcall(function() n = #collectibles() end)
     return {
         running = Farm.running,
         paused = Farm.paused,
@@ -367,33 +386,83 @@ end
 -- ============================================================
 -- ANTI
 -- ============================================================
-local lastSafe, voidStrikes = nil, 0
+local lastSafe, voidActive, voidCooldown = nil, false, 0
 
 local function updateSafe()
+    if voidActive then return end
     local r = hrp(); local h = hum()
-    if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then lastSafe = r.CFrame end
+    if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then
+        lastSafe = r.CFrame
+    end
 end
 
 local function rescueVoid()
+    if voidActive or os.clock() < voidCooldown then return end
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
-    local margin = Farm.running and 55 or 12
-    if r.Position.Y < fy - margin or r.Position.Y < -35 then
-        voidStrikes = voidStrikes + 1
-        local dest = lastSafe and (lastSafe + Vector3.new(0, 3, 0)) or nil
-        if not dest then
-            local sp = Workspace:FindFirstChildOfClass("SpawnLocation")
-            if sp then dest = sp.CFrame + Vector3.new(0, 5, 0) end
-        end
-        if dest then r.CFrame = dest end
+    local inVoid = (r.Position.Y < -30) or (lastSafe and r.Position.Y < fy - 120)
+    if not inVoid then return end
+
+    voidActive = true
+    pcall(function()
         local h = hum()
-        if h then h:ChangeState(Enum.HumanoidStateType.GettingUp); h.PlatformStand = false end
+        if h then h.PlatformStand = true end
+    end)
+    pcall(function()
+        r.AssemblyLinearVelocity = Vector3.zero
+        r.AssemblyAngularVelocity = Vector3.zero
+    end)
+
+    local destY = fy + 25
+    if destY < 30 then destY = 60 end
+    local xz
+    if lastSafe then
+        xz = Vector2.new(lastSafe.Position.X, lastSafe.Position.Z)
+    else
+        local sp = Workspace:FindFirstChildOfClass("SpawnLocation")
+        if sp then xz = Vector2.new(sp.Position.X, sp.Position.Z); destY = sp.Position.Y + 12 end
     end
+    if not xz then xz = Vector2.new(r.Position.X, r.Position.Z) end
+
+    task.spawn(function()
+        log("anti-void: flutuando e subindo")
+        local t0 = os.clock()
+        while os.clock() - t0 < 8 do
+            local cur = hrp()
+            if not cur or cur.Position.Y >= destY then break end
+            local dt = RunService.Heartbeat:Wait()
+            cur.CFrame = CFrame.new(cur.Position.X, math.min(cur.Position.Y + 120 * dt, destY), cur.Position.Z)
+        end
+        t0 = os.clock()
+        while os.clock() - t0 < 5 do
+            local cur = hrp(); if not cur then break end
+            local delta = Vector2.new(cur.Position.X, cur.Position.Z) - xz
+            if delta.Magnitude <= 2 then break end
+            local dt = RunService.Heartbeat:Wait()
+            local step = delta.Unit * math.min(150 * dt, delta.Magnitude)
+            cur.CFrame = cur.CFrame - Vector3.new(step.X, 0, step.Y)
+        end
+        local cur = hrp()
+        if cur then
+            local dest = lastSafe and (lastSafe + Vector3.new(0, 4, 0)) or CFrame.new(xz.X, destY, xz.Y)
+            cur.CFrame = dest
+        end
+        pcall(function()
+            local h = hum()
+            if h then
+                h.PlatformStand = false
+                h:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end
+        end)
+        voidCooldown = os.clock() + 3
+        voidActive = false
+        log("anti-void: safe")
+    end)
 end
 
 RunService.Heartbeat:Connect(function()
     updateSafe()
-    if S.antiVoid then rescueVoid() end
+    if S.antiVoid then pcall(rescueVoid) end
 end)
 
 RunService.Heartbeat:Connect(function()
@@ -463,7 +532,7 @@ local espMap = {}
 task.spawn(function()
     while task.wait(0.4) do
         if S.esp then
-            local list = coinList()
+            local list = collectibles()
             local alive = {}
             for _, entry in ipairs(list) do
                 local part = entry.part
