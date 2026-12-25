@@ -12,6 +12,7 @@ local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
+local UIS = game:GetService("UserInputService")
 
 local plr = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
@@ -32,7 +33,39 @@ local S = {
     farm = false, roundActive = false, roundMiss = 0,
     savePoint = nil, saveCooldown = 0, threatLast = nil, threatStrikes = 0,
     method = "Fly", theme = "Nyx", glass = true,
+    antiSlow = false, voidCheck = true, smoothTp = true, smoothFrames = 4,
+    jitter = true, jitterPct = 25, randOrder = true,
+    microPause = true, microMin = 20, microMax = 40,
+    sessionCooldown = true, sessionMinutes = 10,
+    inputPause = true, shadowDetect = true, rateDetect = true,
+    hookMode = "Instance", autoReconnect = false, autoResume = false,
+    killSwitch = true, quickToggle = true, saveState = true,
+    parentCore = true, randomName = true,
+    killKey = "K", uiKey = "RightShift",
 }
+
+local function jitterWait(base)
+    base = tonumber(base) or 0.1
+    if not S.jitter then return base end
+    local pct = (tonumber(S.jitterPct) or 25) / 100
+    return base * (1 + (math.random() * 2 - 1) * pct)
+end
+
+function tpSmooth(pos)
+    local r = hrp(); if not r or not pos then return end
+    local frames = S.smoothTp and (tonumber(S.smoothFrames) or 4) or 1
+    if frames <= 1 then
+        pcall(function() r.CFrame = CFrame.new(pos) end)
+        return
+    end
+    local start = r.CFrame
+    local target = CFrame.new(pos)
+    for i = 1, frames do
+        local cur = hrp(); if not cur then return end
+        cur.CFrame = start:Lerp(target, i / frames)
+        RunService.Heartbeat:Wait()
+    end
+end
 
 -- ============================================================
 -- LOG
@@ -88,6 +121,31 @@ function Store.Set(k, v) Store.data[k] = v; Store.Save() end
 function Store.Reset() Store.data = {}; Store.Save() end
 
 Store.Load()
+
+local ANTI_KEYS = {
+    "antiAfk","jitter","randOrder","microPause","sessionCooldown","inputPause",
+    "antiRagdoll","antiFreeze","antiVoid","voidCheck","smoothTp","antiSlow",
+    "shadowDetect","rateDetect","autoReconnect","autoResume",
+    "killSwitch","saveState","quickToggle","parentCore","randomName",
+    "antiKick","safeFarm","esp","espPlayers","noclip",
+}
+
+local function saveAnti()
+    local cfg = {}
+    for _, k in ipairs(ANTI_KEYS) do cfg[k] = S[k] end
+    cfg.hookMode = S.hookMode
+    cfg.killKey = S.killKey
+    cfg.uiKey = S.uiKey
+    Store.data.anti_config = cfg
+    Store.Save()
+end
+
+do
+    local cfg = Store.Get("anti_config", nil)
+    if type(cfg) == "table" then
+        for k, v in pairs(cfg) do if S[k] ~= nil then S[k] = v end end
+    end
+end
 
 local function setClipboard(txt)
     if type(setclipboard) == "function" then pcall(setclipboard, txt); return true end
@@ -375,11 +433,13 @@ local function wrapRemote(remote, kind)
     return true
 end
 
-function Net.Hook()
+function Net.Hook(mode)
     Net.Unhook()
     Net.capturing = true
+    mode = mode or S.hookMode or "Instance"
     Discover.Remotes()
     local count = 0
+    if mode ~= "Global" then
     for _, r in ipairs(Discover.remotes) do
         if r.instance then
             if r.className == "RemoteEvent" then
@@ -389,7 +449,8 @@ function Net.Hook()
             end
         end
     end
-    if count == 0 and type(hookmetamethod) == "function" then
+    end
+    if (mode == "Global" or count == 0) and type(hookmetamethod) == "function" then
         local ok = pcall(function()
             local old
             old = hookmetamethod(game, "__namecall", function(self, ...)
@@ -667,6 +728,18 @@ local function hrp()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
+function voidCheck(pos)
+    if not S.voidCheck or not pos then return true end
+    local m = findMap()
+    if not m then return true end
+    local ok, cf, size = pcall(function() return m:GetBoundingBox() end)
+    if not ok or not cf or not size then return true end
+    local rel = pos - cf.Position
+    return math.abs(rel.X) <= size.X / 2 + 25
+       and math.abs(rel.Z) <= size.Z / 2 + 25
+       and pos.Y >= cf.Position.Y - size.Y / 2 - 60
+end
+
 function roundActive()
     local ok, attr = pcall(function() return game:GetAttribute("RoundActive") end)
     if ok and attr == true then return true end
@@ -692,7 +765,8 @@ function Farm.PhysicalCoins(timeout)
     end
     if not best then return false end
     local pos = getPos(best)
-    pcall(function() root.CFrame = CFrame.new(pos + Vector3.new(0, 2, 0)) end)
+    if not voidCheck(pos) then return false end
+    tpSmooth(pos + Vector3.new(0, 2, 0))
     task.wait(0.08)
     pcall(function()
         local f = firetouchinterest or firetouchinterest_unsafe
@@ -716,10 +790,17 @@ function Farm.CollectCoins()
         if res.ok then
             local ok = firstDelta(before, 0.8)
             if ok then
+                Farm.noDelta = 0
                 Farm.actionsDone = Farm.actionsDone + 1
                 Farm.lastAction = "coins:remote"
                 Farm.lastResult = "delta ok"
                 return true
+            end
+            Farm.noDelta = (Farm.noDelta or 0) + 1
+            if S.shadowDetect and Farm.noDelta >= 10 then
+                Farm.shadowUntil = os.clock() + 300
+                Farm.noDelta = 0
+                log("shadow ban suspeito: 10 sem delta, pausa 5min")
             end
         end
         Farm.errors = Farm.errors + 1
@@ -876,40 +957,113 @@ function Farm.TradePropose(targetPlayer, items)
     return res
 end
 
+local function shuffle(t)
+    for i = #t, 2, -1 do
+        local k = math.random(i)
+        t[i], t[k] = t[k], t[i]
+    end
+    return t
+end
+
+function Farm.TrackRate()
+    local snap = Farm.Snapshot()
+    local key
+    for k in pairs(snap) do if k:find("coin", 1, true) then key = k; break end end
+    if not key then return end
+    local v = snap[key]
+    if type(v) ~= "number" then return end
+    Farm.rateHist = Farm.rateHist or {}
+    table.insert(Farm.rateHist, { t = os.clock(), v = v })
+    local now = os.clock()
+    while Farm.rateHist[1] and now - Farm.rateHist[1].t > 130 do table.remove(Farm.rateHist, 1) end
+    if #Farm.rateHist < 2 then return end
+    local first, last = Farm.rateHist[1], Farm.rateHist[#Farm.rateHist]
+    local span = last.t - first.t
+    if span < 120 then return end
+    local rateOld = (last.v - first.v) / (span / 60)
+    local mid = Farm.rateHist[math.max(1, math.floor(#Farm.rateHist / 2))]
+    local rateNew = (last.v - mid.v) / math.max(1, (last.t - mid.t) / 60)
+    if S.rateDetect and rateOld > 0 and rateNew < rateOld * 0.5 then
+        if not Farm.lastRateWarn or now - Farm.lastRateWarn > 300 then
+            Farm.lastRateWarn = now
+            log("possivel shadow rate limit: taxa caiu >50% (aviso)")
+        end
+    end
+end
+
 function Farm.StartLoop(cfg)
     if Farm.running then return end
     for k, v in pairs(cfg or {}) do Farm.cfg[k] = v end
     Farm.running = true
     Farm.paused = false
+    Farm.manualPause = false
+    Farm.sessionStart = os.clock()
+    Farm.microCount = 0
+    Farm.microNext = math.random(S.microMin or 20, S.microMax or 40)
     Farm.loopThread = task.spawn(function()
         while Farm.running do
-            if Farm.paused then task.wait(0.2) else
-                if Farm.cfg.roundGuard and roundActive() then
-                    Farm.lastAction = "round guard"
-                    task.wait(5)
-                else
-                    local before = Farm.Snapshot()
-                    if Farm.cfg.coins then pcall(Farm.CollectCoins) end
-                    if Farm.cfg.dropPickup then pcall(Farm.DropPickup) end
-                    if Farm.cfg.crates and #Farm.cfg.crates > 0 then
+            local now = os.clock()
+            if (Farm.shadowUntil or 0) > now then
+                Farm.lastAction = "shadow pause"
+                task.wait(5)
+            elseif Farm.paused or Farm.manualPause then
+                task.wait(0.2)
+            elseif Farm.inputPauseUntil and Farm.inputPauseUntil > now then
+                Farm.lastAction = "input pause"
+                task.wait(0.2)
+            elseif S.sessionCooldown and Farm.sessionStart and (now - Farm.sessionStart) > (tonumber(S.sessionMinutes) or 10) * 60 then
+                Farm.lastAction = "sessao: cooldown"
+                log("cooldown de sessao")
+                Farm.paused = true
+                local nap = math.random(30, 60)
+                task.delay(nap, function()
+                    Farm.sessionStart = os.clock()
+                    Farm.paused = false
+                end)
+                task.wait(0.5)
+            elseif Farm.cfg.roundGuard and roundActive() then
+                Farm.lastAction = "round guard"
+                task.wait(5)
+            else
+                local before = Farm.Snapshot()
+                local actions = {}
+                if Farm.cfg.coins then table.insert(actions, function() pcall(Farm.CollectCoins) end) end
+                if Farm.cfg.dropPickup then table.insert(actions, function() pcall(Farm.DropPickup) end) end
+                if Farm.cfg.crates and #Farm.cfg.crates > 0 then
+                    table.insert(actions, function()
                         pcall(Farm.OpenCrate, Farm.cfg.crates[math.random(#Farm.cfg.crates)], 1)
-                    end
-                    if Farm.cfg.daily then pcall(Farm.ClaimDaily) end
-                    if Farm.cfg.spin then pcall(Farm.Spin) end
-                    if Farm.cfg.equipBest then
-                        local every = tonumber(Farm.cfg.autoEquipMinutes) or 0
-                        local last = Store.Get("last_equip", 0)
-                        if every > 0 and (os.time() - last) >= every * 60 then
+                    end)
+                end
+                if Farm.cfg.daily then table.insert(actions, function() pcall(Farm.ClaimDaily) end) end
+                if Farm.cfg.spin then table.insert(actions, function() pcall(Farm.Spin) end) end
+                if Farm.cfg.equipBest then
+                    local every = tonumber(Farm.cfg.autoEquipMinutes) or 0
+                    local last = Store.Get("last_equip", 0)
+                    if every > 0 and (os.time() - last) >= every * 60 then
+                        table.insert(actions, function()
                             pcall(Farm.EquipBest)
                             Store.Set("last_equip", os.time())
-                        end
-                    end
-                    local d = Farm.Diff(before, Farm.Snapshot())
-                    for k, info in pairs(d) do
-                        log("delta " .. k .. " " .. tostring(info.delta))
+                        end)
                     end
                 end
-                task.wait(tonumber(Farm.cfg.interval) or 0.1)
+                if S.randOrder then shuffle(actions) end
+                for _, fn in ipairs(actions) do
+                    if not Farm.running then break end
+                    fn()
+                    Farm.microCount = Farm.microCount + 1
+                    if S.microPause and Farm.microCount >= Farm.microNext then
+                        Farm.microCount = 0
+                        Farm.microNext = math.random(tonumber(S.microMin) or 20, tonumber(S.microMax) or 40)
+                        Farm.lastAction = "micro pause"
+                        task.wait(math.random(1, 3))
+                    else
+                        task.wait(jitterWait(S.delay or Farm.cfg.interval))
+                    end
+                end
+                local d = Farm.Diff(before, Farm.Snapshot())
+                for k, info in pairs(d) do log("delta " .. k .. " " .. tostring(info.delta)) end
+                if S.rateDetect then pcall(Farm.TrackRate) end
+                task.wait(jitterWait(Farm.cfg.interval))
             end
         end
     end)
@@ -918,6 +1072,7 @@ end
 
 function Farm.StopLoop()
     Farm.running = false
+    S.farm = false
     log("farm loop parado")
 end
 
@@ -1145,7 +1300,7 @@ function smartSave()
     local d = nearestDangerDist()
     if not d or d > S.dangerRadius then return false end
     if (me.Position - S.savePoint).Magnitude < 8 then return false end
-    pcall(function() me.CFrame = CFrame.new(S.savePoint) end)
+    tpSmooth(S.savePoint)
     S.saveCooldown = now + 5
     return true
 end
@@ -1289,6 +1444,9 @@ task.spawn(function()
             if S.antiFreeze and h.WalkSpeed == 0 and not S.flyCoins and not Farm.running then
                 h.WalkSpeed = S.walkSpeed
             end
+            if S.antiSlow and Farm.running and h.WalkSpeed > 0 and h.WalkSpeed < 16 then
+                h.WalkSpeed = 16
+            end
         end
     end
 end)
@@ -1353,7 +1511,7 @@ end
 -- ============================================================
 -- UI
 -- ============================================================
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@8af15bb8044baac11d018e2549600f14de2ac0fc/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@776e7fb69dfbd9147ba0865c69966da28c4f148b/nyxui.lua"
 
 local function loadLib()
     local urls = {
@@ -1487,7 +1645,8 @@ local function buildUI(layout)
     layout = layout or UI_LAYOUT
     UI_LAYOUT = layout
     local Lib = loadLib()
-    local W = Lib:Window({ Title = "Haruki's", Version = "v6.6", Subtitle = "mm2 farm", Theme = S.theme, Decor = true, Layout = layout })
+    local W = Lib:Window({ Title = "Haruki's", Subtitle = "mm2 farm", Theme = S.theme, Decor = true, Layout = layout,
+        Parent = S.parentCore and "CoreGui" or nil, RandomName = S.randomName })
     UI.Window = W
 
     Tabs = {}
@@ -1513,7 +1672,10 @@ local function buildUI(layout)
     fa:AddToggle("daily", { Title = "Daily reward", Default = true }):OnChanged(function(v) Farm.cfg.daily = v end)
     fa:AddToggle("spin", { Title = "Spin", Default = true }):OnChanged(function(v) Farm.cfg.spin = v end)
     fa:AddToggle("equip", { Title = "Equip best", Default = true }):OnChanged(function(v) Farm.cfg.equipBest = v end)
-    fa:AddToggle("drop", { Title = "Drop pickup", Default = false }):OnChanged(function(v) Farm.cfg.dropPickup = v end)
+    fa:AddToggle("drop", { Title = "Drop pickup", Default = false }):OnChanged(function(v)
+        Farm.cfg.dropPickup = v
+        if uiSmoothTp then uiSmoothTp:SetDisabled(not v) end
+    end)
     fa:AddToggle("trade", { Title = "Trade (1/min, off por padrao)", Default = false }):OnChanged(function(v) Farm.cfg.trade = v end)
 
     local fc = Tabs.Farm:AddSection("Crates / Reward")
@@ -1557,17 +1719,57 @@ local function buildUI(layout)
     pb:AddButton({ Title = "Trocar de servidor", Callback = function() serverHop() end })
 
     -- ANTI
-    local as = Tabs.Anti:AddSection("Anti")
-    as:AddToggle("antiAfk", { Title = "Anti AFK", Default = S.antiAfk }):OnChanged(function(v)
-        S.antiAfk = v
-        if v then AntiAfk.Enable() else AntiAfk.Disable() end
+    local function persist(key, extra)
+        return function(v)
+            S[key] = v
+            saveAnti()
+            if extra then extra(v) end
+        end
+    end
+
+    local a1 = Tabs.Anti:AddSection("Farm Protection")
+    a1:AddToggle("antiAfk", { Title = "Anti-AFK", Desc = "VirtualUser + Idled: mantem a sessao viva", Default = S.antiAfk })
+        :OnChanged(persist("antiAfk", function(v) if v then AntiAfk.Enable() else AntiAfk.Disable() end end))
+    a1:AddToggle("jitter", { Title = "Jitter de intervalo", Desc = "todo wait varia +-25% (Config)", Default = S.jitter }):OnChanged(persist("jitter"))
+    a1:AddToggle("randOrder", { Title = "Randomizacao de ordem", Desc = "embaralha a ordem das acoes", Default = S.randOrder }):OnChanged(persist("randOrder"))
+    a1:AddToggle("microPause", { Title = "Micro-pausas", Desc = "pausa 1-3s a cada 20-40 acoes", Default = S.microPause }):OnChanged(persist("microPause"))
+    a1:AddToggle("sessionCooldown", { Title = "Sessao com cooldown", Desc = "pausa 30-60s a cada 10 min", Default = S.sessionCooldown }):OnChanged(persist("sessionCooldown"))
+    a1:AddToggle("inputPause", { Title = "Input Pause", Desc = "mouse/teclado real pausa 3s", Default = S.inputPause }):OnChanged(persist("inputPause"))
+
+    local a2 = Tabs.Anti:AddSection("Movement Protection")
+    a2:AddToggle("antiRagdoll", { Title = "Anti-Ragdoll", Desc = "desfaz PlatformStand/Anchored", Default = S.antiRagdoll }):OnChanged(persist("antiRagdoll"))
+    a2:AddToggle("antiFreeze", { Title = "Anti-Freeze", Desc = "WalkSpeed 0 por 2s -> 16", Default = S.antiFreeze }):OnChanged(persist("antiFreeze"))
+    a2:AddToggle("antiVoid", { Title = "Anti-Void", Desc = "volta pro ultimo chao seguro", Default = S.antiVoid }):OnChanged(persist("antiVoid"))
+    a2:AddToggle("voidCheck", { Title = "Anti-Void-Check no TP", Desc = "nao teleporta pra fora do mapa", Default = S.voidCheck }):OnChanged(persist("voidCheck"))
+    uiSmoothTp = a2:AddToggle("smoothTp", { Title = "Teleport Suave", Desc = "interpola em 4 frames (Config)", Default = S.smoothTp }):OnChanged(persist("smoothTp"))
+    a2:AddToggle("antiSlow", { Title = "Anti-Slow", Desc = "WalkSpeed < 16 -> 16 (pode ser legitimo)", Default = S.antiSlow }):OnChanged(persist("antiSlow"))
+
+    local a3 = Tabs.Anti:AddSection("Detection Protection")
+    a3:AddToggle("roundGuard", { Title = "Round Guard", Desc = "pausa coleta durante o round", Default = Farm.cfg.roundGuard }):OnChanged(function(v)
+        Farm.cfg.roundGuard = v
+        Store.Set("roundGuard", v)
     end)
-    as:AddToggle("antiVoid", { Title = "Anti void", Default = S.antiVoid }):OnChanged(function(v) S.antiVoid = v end)
-    as:AddToggle("antiKick", { Title = "Anti kick", Default = S.antiKick }):OnChanged(function(v)
-        S.antiKick = v; if v then applyAntiKick() end
+    a3:AddToggle("shadowDetect", { Title = "Detector de Shadow Ban", Desc = "10 chamadas sem delta -> pausa 5min", Default = S.shadowDetect }):OnChanged(persist("shadowDetect"))
+    a3:AddToggle("rateDetect", { Title = "Detector de Taxa Reduzida", Desc = "avisa se coins/min cair >50%", Default = S.rateDetect }):OnChanged(persist("rateDetect"))
+    a3:AddDropdown("hookMode", { Title = "Hook Mode", Values = {"Instance", "Global"}, Default = S.hookMode }):OnChanged(function(v)
+        S.hookMode = v; saveAnti()
+        if Net.capturing then pcall(Net.Hook, v) end
     end)
-    as:AddToggle("antiRagdoll", { Title = "Anti ragdoll", Default = S.antiRagdoll }):OnChanged(function(v) S.antiRagdoll = v end)
-    as:AddToggle("antiFreeze", { Title = "Anti freeze", Default = S.antiFreeze }):OnChanged(function(v) S.antiFreeze = v end)
+    a3:AddToggle("autoReconnect", { Title = "Auto-Reconnect", Desc = "kick/disconnect -> tenta voltar (off)", Default = S.autoReconnect }):OnChanged(persist("autoReconnect"))
+    a3:AddToggle("autoResume", { Title = "Auto-Resume pos-reconnect", Desc = "volta a farmar sozinho (off)", Default = S.autoResume }):OnChanged(persist("autoResume"))
+
+    local a4 = Tabs.Anti:AddSection("Emergency")
+    a4:AddToggle("killSwitch", { Title = "Kill Switch", Desc = "tecla K para tudo", Default = S.killSwitch }):OnChanged(persist("killSwitch"))
+    a4:AddInput("killKey", { Title = "Tecla do Kill Switch", Default = S.killKey, Placeholder = "K" }):OnChanged(function(v)
+        S.killKey = (v ~= "" and v:upper()) or "K"; saveAnti()
+    end)
+    a4:AddToggle("quickToggle", { Title = "Quick-Toggle UI", Desc = "RightShift esconde/mostra", Default = S.quickToggle }):OnChanged(persist("quickToggle"))
+    a4:AddInput("uiKey", { Title = "Tecla esconder UI", Default = S.uiKey, Placeholder = "RightShift" }):OnChanged(function(v)
+        S.uiKey = (v ~= "" and v) or "RightShift"; saveAnti()
+    end)
+    a4:AddToggle("saveState", { Title = "Salvar estado ao cair", Desc = "config + ultimo estado no disco", Default = S.saveState }):OnChanged(persist("saveState"))
+    a4:AddToggle("parentCore", { Title = "UI em CoreGui", Desc = "mais escondido; cai pra PlayerGui", Default = S.parentCore }):OnChanged(persist("parentCore"))
+    a4:AddToggle("randomName", { Title = "Nome aleatorio da ScreenGui", Desc = "Haruki_Farm_XXXX", Default = S.randomName }):OnChanged(persist("randomName"))
 
     -- MOV
     local ms = Tabs.Mov:AddSection("Movimento")
@@ -1618,6 +1820,23 @@ local function buildUI(layout)
     end)
 
     -- CONFIG
+    local c1b = Tabs.Config:AddSection("Timing avancado")
+    c1b:AddInput("jitterPct", { Title = "Jitter (%)", Default = tostring(S.jitterPct), Placeholder = "25" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.jitterPct = n; saveAnti() end
+    end)
+    c1b:AddInput("microMin", { Title = "Micro-pausa min (acoes)", Default = tostring(S.microMin), Placeholder = "20" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.microMin = n; saveAnti() end
+    end)
+    c1b:AddInput("microMax", { Title = "Micro-pausa max (acoes)", Default = tostring(S.microMax), Placeholder = "40" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.microMax = n; saveAnti() end
+    end)
+    c1b:AddInput("sessionMinutes", { Title = "Sessao (min)", Default = tostring(S.sessionMinutes), Placeholder = "10" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.sessionMinutes = n; saveAnti() end
+    end)
+    c1b:AddInput("smoothFrames", { Title = "Frames do TP suave", Default = tostring(S.smoothFrames), Placeholder = "4" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.smoothFrames = n; saveAnti() end
+    end)
+
     local c2 = Tabs.Config:AddSection("Interface")
     c2:AddDropdown("theme", { Title = "Tema", Values = Lib.Themes, Default = S.theme }):OnChanged(function(v)
         S.theme = v; pcall(function() W:SetTheme(v) end)
@@ -1706,6 +1925,7 @@ end
 -- ============================================================
 -- FLOATING BUTTON
 -- ============================================================
+floatyGui = nil
 local function makeFloating()
     local pg = plr:WaitForChild("PlayerGui")
     local sg = Instance.new("ScreenGui")
@@ -1726,6 +1946,7 @@ local function makeFloating()
     btn.Active = true
     btn.Draggable = true
     btn.Parent = sg
+    floatyGui = sg
     local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = btn
     btn.MouseButton1Click:Connect(function()
         if UI.Window then UI.Window:SetVisible(not UI.Window:IsVisible()) end
@@ -1735,6 +1956,49 @@ end
 -- ============================================================
 -- BOOT
 -- ============================================================
+function KillSwitch()
+    S.farm = false
+    pcall(Farm.StopLoop)
+    pcall(Net.Unhook)
+    if UI.Window then pcall(function() UI.Window:Destroy() end); UI.Window = nil end
+    if floatyGui then floatyGui.Enabled = false end
+    log("KILL SWITCH ativado")
+end
+
+local function keyEnum(name)
+    local ok, k = pcall(function() return Enum.KeyCode[name] end)
+    return ok and k or nil
+end
+
+UIS.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if S.killSwitch and input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode == keyEnum(S.killKey) then
+        KillSwitch(); return
+    end
+    if S.quickToggle and input.KeyCode ~= Enum.KeyCode.Unknown and input.KeyCode == keyEnum(S.uiKey) then
+        if UI.Window then pcall(function() UI.Window:SetVisible(not UI.Window:IsVisible()) end) end
+        if floatyGui then floatyGui.Enabled = not floatyGui.Enabled end
+        return
+    end
+    if S.inputPause and Farm.running then
+        Farm.inputPauseUntil = os.clock() + 3
+    end
+end)
+
+plr.AncestryChanged:Connect(function(_, parent)
+    if parent == nil then
+        if S.saveState then
+            Store.Set("was_running", Farm.running)
+            Store.Set("anti_config", Store.data.anti_config)
+            Store.Save()
+            log("estado salvo (disconnect)")
+        end
+        if S.autoReconnect then
+            task.delay(3, function() pcall(function() TeleportService:Teleport(game.PlaceId, plr) end) end)
+        end
+    end
+end)
+
 AntiAfk.Enable()
 if S.antiKick then pcall(applyAntiKick) end
 do
@@ -1795,8 +2059,15 @@ else
     end)
 end
 
+if S.autoResume and Store.Get("was_running", false) then
+    task.delay(5, function()
+        if not Farm.running then S.farm = true; Farm.StartLoop(Farm.cfg) end
+    end)
+end
+
 task.spawn(function()
     while task.wait(1) do
+        if uiSmoothTp then pcall(function() uiSmoothTp:SetDisabled(not Farm.cfg.dropPickup) end) end
         if UI.Window then
             pcall(updateFarmStatus)
             pcall(updateCurrencyPanel)
