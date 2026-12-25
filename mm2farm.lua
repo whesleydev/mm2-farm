@@ -29,7 +29,7 @@ local S = {
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false,
     safeFarm = true, dangerRadius = 55, hiding = false,
     underFarm = false, underDepth = 14,
-    flyCoins = false, flySpeed = 120, delay = 0.05, range = 250, collectRadius = 22,
+    flyCoins = false, flySpeed = 80, delay = 0.05, range = 250, collectRadius = 22,
     farm = false, roundActive = false, roundMiss = 0,
     savePoint = nil, saveCooldown = 0, threatLast = nil, threatStrikes = 0,
     method = "Fly", theme = "Nyx", glass = true,
@@ -65,6 +65,57 @@ function tpSmooth(pos)
         cur.CFrame = start:Lerp(target, i / frames)
         RunService.Heartbeat:Wait()
     end
+end
+
+Move = { moving = false, speed = 80, savedCollide = {} }
+
+function Move.Noclip(enable)
+    local c = char(); if not c then return end
+    for _, p in ipairs(c:GetDescendants()) do
+        if p:IsA("BasePart") then
+            if enable then
+                if Move.savedCollide[p] == nil then Move.savedCollide[p] = p.CanCollide end
+                p.CanCollide = false
+            else
+                if Move.savedCollide[p] ~= nil then
+                    p.CanCollide = Move.savedCollide[p]
+                    Move.savedCollide[p] = nil
+                end
+            end
+        end
+    end
+end
+
+function Move.Fly(enable)
+    local h = hum()
+    if h then h.PlatformStand = enable and true or false end
+end
+
+function Move.Stop()
+    Move.moving = false
+    Move.Fly(false)
+end
+
+function Move.FlyTo(target, speed, tracker)
+    Move.moving = true
+    Move.Fly(true)
+    Move.Noclip(true)
+    local spd = tonumber(speed) or Move.speed
+    local started = os.clock()
+    while Move.moving do
+        if os.clock() - started > 12 then break end
+        local r = hrp(); if not r then break end
+        local goal = tracker and tracker() or target
+        if not goal then break end
+        local pos = goal.Position or goal
+        if not pos then break end
+        local dir = pos - r.Position
+        local dist = dir.Magnitude
+        if dist <= 3 then break end
+        local dt = RunService.Heartbeat:Wait()
+        r.CFrame = CFrame.new(r.Position + dir.Unit * math.min(spd * dt, dist))
+    end
+    Move.moving = false
 end
 
 -- ============================================================
@@ -624,9 +675,9 @@ local Farm = {
     cfg = {
         coins = true,
         crates = {},
-        daily = true,
-        spin = true,
-        equipBest = true,
+        daily = false,
+        spin = false,
+        equipBest = false,
         dropPickup = false,
         trade = false,
         interval = 0.1,
@@ -779,7 +830,7 @@ function Farm.PhysicalCoins()
         local p = getPos(c)
         if p then
             local d = (p - root.Position).Magnitude
-            if (not bestD or d < bestD) and d <= (tonumber(S.range) or 250) then best, bestD = c, d end
+            if not bestD or d < bestD then best, bestD = c, d end
         end
     end
     if not best then return false end
@@ -801,7 +852,10 @@ function Farm.PhysicalCoins()
             end
         end
     else
-        tpSmooth(pos + Vector3.new(0, 2, 0))
+        Move.FlyTo(pos, S.flySpeed, function()
+            if best and best.Parent then return best end
+            return nil
+        end)
     end
 
     for i = 1, 3 do
@@ -823,6 +877,14 @@ function Farm.CollectCoins()
     if S.safeFarm and updateDanger and updateDanger() then
         if smartSave then smartSave() end
         return false
+    end
+    -- physical-first: fly to coin and touch it
+    if Farm.PhysicalCoins() then
+        Farm.noDelta = 0
+        Farm.actionsDone = Farm.actionsDone + 1
+        Farm.lastAction = "coins:fly"
+        Farm.lastResult = "coletada"
+        return true
     end
     local path = Net.findRemote({"coin", "collect", "pickup"}, COMBAT_WORDS)
     if path and not Farm.broken[path] then
@@ -981,7 +1043,7 @@ function Farm.DropPickup()
     if not target then return false end
     local pos = getPos(target) or (target.Parent and getPos(target.Parent))
     if not pos then return false end
-    pcall(function() root.CFrame = CFrame.new(pos + Vector3.new(0, 2, 0)) end)
+    Move.FlyTo(pos, S.flySpeed)
     task.wait(1 / 60)
     if path then pcall(function() Net.Fire(path, Net.learnedArgs(path) or {}) end) end
     task.wait(0.2)
@@ -1109,12 +1171,15 @@ function Farm.StartLoop(cfg)
             end
         end
     end)
+    Move.Noclip(true)
     log("farm loop iniciado")
 end
 
 function Farm.StopLoop()
     Farm.running = false
     S.farm = false
+    pcall(Move.Stop)
+    pcall(Move.Noclip, false)
     log("farm loop parado")
 end
 
@@ -1553,7 +1618,7 @@ end
 -- ============================================================
 -- UI
 -- ============================================================
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@b5c5db981b1b6848d833789078e68313d15753ae/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@bff0e6d7a5f535a6c3be9a31564c678df6338615/nyxui.lua"
 
 local function loadLib()
     local urls = {
@@ -1744,28 +1809,12 @@ local function buildUI(layout)
     local fs = Tabs.Farm:AddSection("Status")
     UI.farmStatus = fs:AddParagraph({ Title = "Farm", Content = "-" })
 
-    local fa = Tabs.Farm:AddSection("Acoes")
-    fa:AddToggle("master", { Title = "Start / Stop Farm", Default = Farm.running }):OnChanged(function(v)
+    local fa = Tabs.Farm:AddSection("Auto Farm")
+    fa:AddToggle("master", { Title = "Start / Stop Auto Farm", Desc = "voa ate a moeda, coleta e valida", Default = Farm.running }):OnChanged(function(v)
         S.farm = v
         if v then Farm.StartLoop(Farm.cfg) else Farm.StopLoop() end
     end)
-    fa:AddToggle("coins", { Title = "Coletar moedas", Default = true }):OnChanged(function(v) Farm.cfg.coins = v end)
-    fa:AddToggle("daily", { Title = "Daily reward", Default = true }):OnChanged(function(v) Farm.cfg.daily = v end)
-    fa:AddToggle("spin", { Title = "Spin", Default = true }):OnChanged(function(v) Farm.cfg.spin = v end)
-    fa:AddToggle("equip", { Title = "Equip best", Default = true }):OnChanged(function(v) Farm.cfg.equipBest = v end)
-    fa:AddToggle("drop", { Title = "Drop pickup", Default = false }):OnChanged(function(v)
-        Farm.cfg.dropPickup = v
-        if uiSmoothTp then uiSmoothTp:SetDisabled(not v) end
-    end)
-    fa:AddToggle("trade", { Title = "Trade (1/min, off por padrao)", Default = false }):OnChanged(function(v) Farm.cfg.trade = v end)
-
-    local ft = Tabs.Farm:AddSection("Timing")
-    ft:AddInput("interval", { Title = "Interval (ms)", Default = "100", Placeholder = "100" }):OnChanged(function(v)
-        Farm.cfg.interval = (tonumber(v) or 100) / 1000
-    end)
-    ft:AddInput("retries", { Title = "Max retries", Default = "3", Placeholder = "3" }):OnChanged(function(v)
-        Farm.cfg.maxRetries = tonumber(v) or 3
-    end)
+    fa:AddParagraph({ Title = "Modo", Content = "voo fisico + noclip | coleta por toque/remote | valida por delta" })
 
     -- PLAYER
     local ps = Tabs.Player:AddSection("Jogadores")
@@ -1803,8 +1852,10 @@ local function buildUI(layout)
     a2:AddToggle("antiRagdoll", { Title = "Anti-Ragdoll", Desc = "desfaz PlatformStand/Anchored", Default = S.antiRagdoll }):OnChanged(persist("antiRagdoll"))
     a2:AddToggle("antiFreeze", { Title = "Anti-Freeze", Desc = "WalkSpeed 0 por 2s -> 16", Default = S.antiFreeze }):OnChanged(persist("antiFreeze"))
     a2:AddToggle("antiVoid", { Title = "Anti-Void", Desc = "volta pro ultimo chao seguro", Default = S.antiVoid }):OnChanged(persist("antiVoid"))
-    a2:AddToggle("voidCheck", { Title = "Anti-Void-Check no TP", Desc = "nao teleporta pra fora do mapa", Default = S.voidCheck }):OnChanged(persist("voidCheck"))
-    uiSmoothTp = a2:AddToggle("smoothTp", { Title = "Teleport Suave", Desc = "interpola em 4 frames (Config)", Default = S.smoothTp }):OnChanged(persist("smoothTp"))
+    uiVoidCheck = a2:AddToggle("voidCheck", { Title = "Anti-Void-Check no TP", Desc = "inativo em modo voo", Default = false }):OnChanged(persist("voidCheck"))
+    uiVoidCheck:SetDisabled(true)
+    uiSmoothTp = a2:AddToggle("smoothTp", { Title = "Teleport Suave", Desc = "inativo em modo voo", Default = false }):OnChanged(persist("smoothTp"))
+    uiSmoothTp:SetDisabled(true)
     a2:AddToggle("antiSlow", { Title = "Anti-Slow", Desc = "WalkSpeed < 16 -> 16 (pode ser legitimo)", Default = S.antiSlow }):OnChanged(persist("antiSlow"))
 
     local a3 = Tabs.Anti:AddSection("Detection Protection")
@@ -2159,7 +2210,6 @@ end
 
 task.spawn(function()
     while task.wait(1) do
-        if uiSmoothTp then pcall(function() uiSmoothTp:SetDisabled(not Farm.cfg.dropPickup) end) end
         if UI.Window then
             pcall(updateFarmStatus)
             pcall(updateCurrencyPanel)
