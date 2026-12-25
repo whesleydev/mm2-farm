@@ -220,6 +220,23 @@ local function collectibles(force)
     return coinCache
 end
 
+local function fastCoins()
+    local cont = coinContainer()
+    if cont then
+        local out = {}
+        local ok = pcall(function()
+            for _, d in ipairs(cont:GetDescendants()) do
+                if isCollectible(d) then
+                    local part = targetPart(d)
+                    if part then table.insert(out, { obj = d, part = part }) end
+                end
+            end
+        end)
+        if ok and #out > 0 then return out end
+    end
+    return collectibles()
+end
+
 -- ============================================================
 -- MOVE
 -- ============================================================
@@ -307,7 +324,6 @@ function Farm.PhysicalCoins()
     local targetPos = getPos(best.part)
     if not targetPos then return false, "sem posicao" end
 
-    Move.Noclip(true)
     pcall(function() root.CFrame = CFrame.new(targetPos) end)
     pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
 
@@ -344,6 +360,8 @@ function Farm.StartLoop()
         while Farm.running do
             if Farm.paused then
                 task.wait(0.2)
+            elseif S.voidRescue then
+                task.wait(0.1)
             else
                 if S.safeFarm and nearestDangerDist and nearestDangerDist() and nearestDangerDist() < S.dangerRadius then
                     Farm.lastAction = "safe farm"
@@ -353,7 +371,7 @@ function Farm.StartLoop()
                     if ok then
                         Farm.actions = Farm.actions + 1
                         Farm.lastAction = "coletou"
-                        task.wait(0.02)
+                        task.wait(0.06)
                     else
                         Farm.lastAction = why or "procurando"
                         task.wait(0.12)
@@ -390,6 +408,7 @@ end
 -- ANTI
 -- ============================================================
 local lastSafe, voidActive, voidCooldown = nil, false, 0
+S.voidRescue = false
 
 local function updateSafe()
     if voidActive then return end
@@ -403,15 +422,17 @@ local function rescueVoid()
     if voidActive or os.clock() < voidCooldown then return end
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
-    local inVoid = (r.Position.Y < -30) or (lastSafe and r.Position.Y < fy - 120)
+    local inVoid = (r.Position.Y < -20) or (lastSafe and r.Position.Y < fy - 60)
     if not inVoid then return end
 
     voidActive = true
+    S.voidRescue = true
     pcall(function()
         local h = hum()
         if h then h.PlatformStand = true end
     end)
     pcall(function()
+        r.Anchored = true
         r.AssemblyLinearVelocity = Vector3.zero
         r.AssemblyAngularVelocity = Vector3.zero
     end)
@@ -457,8 +478,10 @@ local function rescueVoid()
                 h:ChangeState(Enum.HumanoidStateType.GettingUp)
             end
         end)
+        pcall(function() if cur then cur.Anchored = false end end)
         voidCooldown = os.clock() + 3
         voidActive = false
+        S.voidRescue = false
         log("anti-void: safe")
     end)
 end
@@ -531,33 +554,49 @@ local espFolder = Instance.new("Folder")
 espFolder.Name = "HarukiESP"
 espFolder.Parent = Workspace
 local espMap = {}
+local espPool = {}
+
+local function makeHL()
+    local hl = Instance.new("Highlight")
+    hl.FillColor = Color3.fromRGB(255, 210, 60)
+    hl.FillTransparency = 0.45
+    hl.OutlineColor = Color3.fromRGB(255, 240, 150)
+    hl.Parent = espFolder
+    return hl
+end
+
+local function releaseHL(hl)
+    hl.Enabled = false
+    hl.Adornee = nil
+    table.insert(espPool, hl)
+end
 
 task.spawn(function()
-    while task.wait(0.4) do
+    while task.wait(0.12) do
         if S.esp then
-            local list = collectibles()
+            local list = fastCoins()
             local alive = {}
             for _, entry in ipairs(list) do
                 local part = entry.part
-                alive[part] = true
-                if not espMap[part] then
-                    local hl = Instance.new("Highlight")
-                    hl.FillColor = Color3.fromRGB(255, 210, 60)
-                    hl.FillTransparency = 0.45
-                    hl.OutlineColor = Color3.fromRGB(255, 240, 150)
-                    hl.Adornee = part
-                    hl.Parent = espFolder
-                    espMap[part] = hl
+                if part and part.Parent then
+                    alive[part] = true
+                    local hl = espMap[part]
+                    if not hl then
+                        hl = table.remove(espPool) or makeHL()
+                        hl.Enabled = true
+                        hl.Adornee = part
+                        espMap[part] = hl
+                    end
                 end
             end
             for part, hl in pairs(espMap) do
                 if not alive[part] or not part.Parent then
-                    pcall(function() hl:Destroy() end)
+                    releaseHL(hl)
                     espMap[part] = nil
                 end
             end
         elseif next(espMap) then
-            for part, hl in pairs(espMap) do pcall(function() hl:Destroy() end) end
+            for part, hl in pairs(espMap) do releaseHL(hl) end
             espMap = {}
         end
     end
@@ -741,7 +780,7 @@ end)
 -- UI
 -- ============================================================
 local UI_LAYOUT = "side"
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@3fd17b01cde7eb6f760af8b87d130e97ecab5ad6/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@76c5a387ed51d67ffa46ee3c92f758cbe1b3ba48/nyxui.lua"
 
 local function loadLib()
     local lib
