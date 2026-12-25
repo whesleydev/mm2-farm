@@ -237,6 +237,30 @@ local function fastCoins()
     return collectibles()
 end
 
+local function isFinitePos(p)
+    if not p then return false end
+    if p.X ~= p.X or p.Y ~= p.Y or p.Z ~= p.Z then return false end
+    if math.abs(p.X) > 10000 or math.abs(p.Z) > 10000 then return false end
+    if p.Y < -100 or p.Y > 5000 then return false end
+    return true
+end
+
+local function safeTP(target)
+    local r = hrp()
+    if not r or not isFinitePos(target) then return false end
+    local dist = (target - r.Position).Magnitude
+    if dist > 600 then return false end
+    local start = r.Position
+    local steps = math.clamp(math.ceil(dist / 30), 1, 20)
+    for i = 1, steps do
+        local cur = hrp()
+        if not cur then return false end
+        cur.CFrame = CFrame.new(start:Lerp(target, i / steps))
+        task.wait(0.025)
+    end
+    return true
+end
+
 -- ============================================================
 -- MOVE
 -- ============================================================
@@ -312,11 +336,16 @@ function Farm.PhysicalCoins()
     local best, bestD
     for _, entry in ipairs(list) do
         local part = entry.part
-        if part and part.Parent and not (Farm.skip[part] and Farm.skip[part] > now) then
+        local inChar = false
+        if part then
+            local c = char()
+            if c then inChar = part:IsDescendantOf(c) end
+        end
+        if part and part.Parent and not inChar and not (Farm.skip[part] and Farm.skip[part] > now) then
             local p = getPos(part)
-            if p then
+            if p and isFinitePos(p) then
                 local d = (p - root.Position).Magnitude
-                if not bestD or d < bestD then best, bestD = entry, d end
+                if d <= 600 and (not bestD or d < bestD) then best, bestD = entry, d end
             end
         end
     end
@@ -324,8 +353,10 @@ function Farm.PhysicalCoins()
     local targetPos = getPos(best.part)
     if not targetPos then return false, "sem posicao" end
 
-    pcall(function() root.CFrame = CFrame.new(targetPos) end)
-    pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
+    if not safeTP(targetPos) then
+        Farm.skip[best.part] = os.clock() + 5
+        return false, "moeda fora de alcance"
+    end
 
     for _ = 1, 2 do
         local cur = hrp(); if not cur then break end
@@ -423,6 +454,7 @@ local function rescueVoid()
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
     local inVoid = (r.Position.Y < -20) or (lastSafe and r.Position.Y < fy - 60)
+    if lastSafe and not isFinitePos(lastSafe.Position) then lastSafe = nil; fy = 0 end
     if not inVoid then return end
 
     voidActive = true
