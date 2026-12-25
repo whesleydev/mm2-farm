@@ -149,7 +149,15 @@ local function isCollectible(o)
     if not o or not o.Parent then return false end
     local n = o.Name:lower()
     if o:IsA("BasePart") then
-        if n:find("coin", 1, true) or n:find("drop", 1, true) or n:find("pickup", 1, true) then return true end
+        if n:find("coin", 1, true) or n:find("drop", 1, true) or n:find("pickup", 1, true)
+            or n:find("cash", 1, true) or n:find("money", 1, true) or n:find("token", 1, true) then return true end
+        local par = o.Parent
+        for _ = 1, 3 do
+            if not par then break end
+            local pn = par.Name:lower()
+            if pn:find("coin", 1, true) or pn:find("drop", 1, true) or pn:find("pickup", 1, true) then return true end
+            par = par.Parent
+        end
         local ok, has = pcall(function()
             return o:GetAttribute("CoinValue") ~= nil or o:GetAttribute("Value") ~= nil
         end)
@@ -299,14 +307,9 @@ function Farm.PhysicalCoins()
     local targetPos = getPos(best.part)
     if not targetPos then return false, "sem posicao" end
 
-    if bestD > 4 then
-        Move.FlyTo(targetPos, S.flySpeed, function()
-            if best.obj and best.obj.Parent then return getPos(best.part) end
-            return nil
-        end)
-    else
-        Move.Noclip(true)
-    end
+    Move.Noclip(true)
+    pcall(function() root.CFrame = CFrame.new(targetPos) end)
+    pcall(function() root.AssemblyLinearVelocity = Vector3.zero end)
 
     for _ = 1, 2 do
         local cur = hrp(); if not cur then break end
@@ -661,6 +664,40 @@ task.spawn(function()
     end
 end)
 
+function diagnoseCoins()
+    log("== diagnostico moedas ==")
+    local map = findMap()
+    log("map: " .. (map and map.Name or "nil"))
+    local cont = coinContainer()
+    log("container: " .. (cont and cont.Name or "nil"))
+    if cont then
+        local n, shown = 0, 0
+        pcall(function()
+            for _, d in ipairs(cont:GetDescendants()) do
+                n = n + 1
+                if d:IsA("BasePart") and shown < 8 then
+                    shown = shown + 1
+                    log("  cont: " .. d:GetFullName() .. " [" .. d.ClassName .. "]")
+                end
+            end
+        end)
+        log("desc no container: " .. n)
+    end
+    local found, shown = 0, 0
+    pcall(function()
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            if d:IsA("BasePart") and d.Name:lower():find("coin", 1, true) then
+                found = found + 1
+                if shown < 8 then
+                    shown = shown + 1
+                    log("  ws: " .. d:GetFullName() .. " [" .. d.ClassName .. "]")
+                end
+            end
+        end
+    end)
+    log("parts com 'coin' no ws: " .. found)
+end
+
 -- ============================================================
 -- HELPERS
 -- ============================================================
@@ -704,7 +741,7 @@ end)
 -- UI
 -- ============================================================
 local UI_LAYOUT = "side"
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@086c1f51e568e7f3771eac8e8ed3f8f791f6d2be/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@3fd17b01cde7eb6f760af8b87d130e97ecab5ad6/nyxui.lua"
 
 local function loadLib()
     local lib
@@ -811,8 +848,16 @@ local function buildUI(layout)
 
     -- MISC
     local mi = T.Misc:AddSection("Visual")
-    mi:AddToggle("espCoin", { Title = "ESP Coin", Default = false }):OnChanged(function(v) S.esp = v end)
+    mi:AddToggle("espCoin", { Title = "ESP Coin", Default = false }):OnChanged(function(v)
+        S.esp = v
+        if v then
+            local n = #collectibles(true)
+            log("ESP coin on: " .. n .. " moidas encontradas")
+        end
+    end)
     mi:AddToggle("espPlayersMisc", { Title = "ESP Players", Default = false }):OnChanged(function(v) S.espPlayers = v end)
+    local md = T.Misc:AddSection("Debug")
+    md:AddButton({ Title = "Diagnosticar moedas", Callback = function() diagnoseCoins() end })
     local mc = T.Misc:AddSection("Farm")
     mc:AddToggle("safeFarm", { Title = "Safe farm (nao coleta se assassino perto)", Default = false }):OnChanged(function(v) S.safeFarm = v end)
     mc:AddInput("danger", { Title = "Raio de perigo", Default = tostring(S.dangerRadius) }):OnChanged(function(v)
