@@ -525,7 +525,38 @@ local function hideUnder()
     if lastSafe and S.farm then flyToPos(lastSafe.Position + Vector3.new(0, 3, 0), function() return S.farm end) end
 end
 
+-- auto-save: sobe ao topo da plataforma no início e salva o ponto
+local function saveTop()
+    local me = hrp(); if not me then return end
+    local px, pz = me.Position.X, me.Position.Z
+    local maxY = me.Position.Y
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and math.abs(p.Position.X - px) < 250 and math.abs(p.Position.Z - pz) < 250 then
+            if p.Position.Y > maxY then maxY = p.Position.Y end
+        end
+    end
+    S.savePoint = Vector3.new(px, maxY + 4, pz)
+    pcall(function() me.CFrame = CFrame.new(S.savePoint) end)
+    log("ponto seguro salvo")
+end
+
+-- teleporte inteligente: só em perigo real, com cooldown e sem atrapalhar coleta
+local function smartSave()
+    local me = hrp(); if not me or not S.savePoint then return false end
+    local now = os.clock()
+    if now < (S.saveCooldown or 0) then return false end
+    local l = getCoins()
+    if l[1] and l[1].dist < 8 then return false end
+    local d = nearestDangerDist()
+    if not d or d > S.dangerRadius then return false end
+    if (me.Position - S.savePoint).Magnitude < 8 then return false end
+    pcall(function() me.CFrame = CFrame.new(S.savePoint) end)
+    S.saveCooldown = now + 3
+    return true
+end
+
 local function farmLoop()
+    if not S.savePoint then pcall(saveTop) end
     while S.farm do
         local danger = false
         if S.safeFarm then
@@ -533,7 +564,7 @@ local function farmLoop()
             if d and d < S.dangerRadius then danger = true end
         end
         if danger then
-            pcall(hideUnder)
+            if not smartSave() then task.wait(0.15) end
         else
             local coin = pickSmart()
             if coin then pcall(smartGo, coin); task.wait(S.delay)
@@ -795,6 +826,7 @@ local function buildUI()
     fr:AddButton({ Title = tr("start"), Callback = function()
         if S.farm then return end
         S.method = "Fly"; S.noclip = true; S.autoNoclip = true
+        S.savePoint = nil; S.saveCooldown = 0
         S.farm = true; log("farm on"); task.spawn(farmLoop)
     end })
     fr:AddButton({ Title = tr("stop"), Callback = function() S.farm = false; log("farm off") end })
