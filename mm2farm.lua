@@ -16,7 +16,14 @@ local plr = Players.LocalPlayer
 local function char() return plr.Character end
 local function hrp() local c = char(); return c and c:FindFirstChild("HumanoidRootPart") end
 local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
-local function log(m) print("[Nyx] " .. tostring(m)) end
+local LOGS, LOGS_PARA = {}, nil
+local function log(m)
+    local s = "[" .. os.date("%H:%M:%S") .. "] " .. tostring(m)
+    print("[Nyx] " .. tostring(m))
+    table.insert(LOGS, 1, s)
+    while #LOGS > 60 do table.remove(LOGS) end
+    if LOGS_PARA then pcall(function() LOGS_PARA:SetDesc(table.concat(LOGS, "\n")) end) end
+end
 local rolesSnapshot
 
 -- ================= STATE =================
@@ -834,7 +841,7 @@ end
 local Lib, Window, Tabs, playerPara
 
 local LIB_URLS = {
-    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@ca59095e0258289871d3fb9ce9636efc758021ca/nyxui.lua",
+    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@686e25bd3639ca9b69bbc23c274111e73bdfe23b/nyxui.lua",
     "https://raw.githubusercontent.com/whesleydev/nyx-ui/main/nyxui.lua",
 }
 
@@ -873,15 +880,17 @@ end
 
 local function buildUI()
     Lib = loadLib()
-    Window = Lib:Window({ Title = "Nyx", Version = "v7.0", Subtitle = "mm2 - mobile", Theme = S.theme })
+    Window = Lib:Window({ Title = "Nyx", Version = "v8.0", Subtitle = "mm2 - mobile", Theme = S.theme })
 
     Tabs = {
-        Farm   = Window:AddTab({ Title = tr("farm") }),
-        Mov    = Window:AddTab({ Title = tr("mov") }),
-        Anti   = Window:AddTab({ Title = tr("anti") }),
-        Player = Window:AddTab({ Title = tr("player") }),
-        Misc   = Window:AddTab({ Title = "Misc" }),
-        Config = Window:AddTab({ Title = tr("config") }),
+        Farm   = Window:AddTab({ Title = tr("farm"),   Icon = "farm" }),
+        Combat = Window:AddTab({ Title = "Combat",      Icon = "combat" }),
+        Player = Window:AddTab({ Title = tr("player"),  Icon = "player" }),
+        Anti   = Window:AddTab({ Title = tr("anti"),    Icon = "anti" }),
+        Mov    = Window:AddTab({ Title = tr("mov"),     Icon = "move" }),
+        Misc   = Window:AddTab({ Title = "Misc",        Icon = "misc" }),
+        Config = Window:AddTab({ Title = tr("config"),  Icon = "config" }),
+        Logs   = Window:AddTab({ Title = "Logs",        Icon = "logs" }),
     }
 
     -- FARM
@@ -921,7 +930,7 @@ local function buildUI()
     xp:AddToggle("SafeFarm", { Title = "Teleportar quando assassino vem", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     xp:AddInput("Danger", { Title = "Raio de perigo", Default = tostring(S.dangerRadius), Placeholder = "ex: 55" }):OnChanged(function(v) local n = tonumber(v); if n then S.dangerRadius = n end end)
 
-    local xc = Tabs.Misc:AddSection("Combate")
+    local xc = Tabs.Combat:AddSection("Combate")
     xc:AddParagraph({ Title = "Meu papel", Content = "muda por round" })
     xc:AddButton({ Title = "Ver meu papel", Callback = function() log("papel atual: " .. myRole()) end })
     xc:AddButton({ Title = "Matar Xerife (se assassino)", Callback = function()
@@ -979,8 +988,25 @@ local function buildUI()
     end)
     cr:AddButton({ Title = "Fechar / Close", Callback = function() pcall(function() Window:SetVisible(false) end) end })
 
+    local lg = Tabs.Logs:AddSection("Logs")
+    LOGS_PARA = lg:AddParagraph({ Title = "Eventos", Content = table.concat(LOGS, "\n") })
+    lg:AddButton({ Title = "Limpar logs", Callback = function()
+        LOGS = {}; if LOGS_PARA then LOGS_PARA:SetDesc("") end
+    end })
+
     task.defer(function() refreshPlayers() end)
 end
+
+-- status pill
+task.spawn(function()
+    while task.wait(1) do
+        if Window then
+            local txt = "idle"
+            if S.farm then txt = S.roundActive and "farm: round" or "farm: esperando" end
+            pcall(function() Window:SetStatus(txt, S.farm) end)
+        end
+    end
+end)
 
 -- refresh de players independente de rebuild
 task.spawn(function()
