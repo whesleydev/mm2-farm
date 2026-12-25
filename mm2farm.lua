@@ -342,6 +342,8 @@ local function smartGo(part)
 
     h.PlatformStand = true
     h.WalkSpeed = 0
+    h.AutoRotate = false
+    r.Anchored = true
 
     local function targetPos()
         if S.underFarm then
@@ -384,21 +386,75 @@ local function smartGo(part)
     end
     moving = false
     if conn then conn:Disconnect() end
-    if h then h.PlatformStand = false; h.WalkSpeed = S.walkSpeed end
+    local rr = hrp(); if rr then rr.Anchored = false end
+    if h then h.PlatformStand = false; h.WalkSpeed = S.walkSpeed; h.AutoRotate = true end
     if not part.Parent then blacklist[part] = tick() + 1.5 end
 end
 
--- safe farm: achar assassino e esconder embaixo do mapa
+-- safe farm: achar assassino e esconder embaixo do mapa (ignora eu mesmo)
 local function murdererRoots()
     local m = rolesSnapshot()
     local out = {}
     for p in pairs(m) do
-        local c = p.Character
-        local r = c and c:FindFirstChild("HumanoidRootPart")
-        if r then table.insert(out, r) end
+        if p ~= plr then
+            local c = p.Character
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if r then table.insert(out, r) end
+        end
     end
     return out
 end
+
+local function myRole()
+    if toolHas(plr, {"knife"}) then return "ASSASSINO" end
+    if toolHas(plr, {"gun","revolver","pistol"}) then return "XERIFE" end
+    return "Inocente"
+end
+
+local function roleRoots(kind)
+    local m, s = rolesSnapshot()
+    local tbl = (kind == "sheriff") and s or m
+    local out = {}
+    for p in pairs(tbl) do
+        if p ~= plr then
+            local c = p.Character
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if r then out[#out+1] = r end
+        end
+    end
+    return out
+end
+
+-- combate: equipar arma e atacar alvo (usar só se você for o papel)
+local function equipByName(names)
+    local h = hum(); if not h then return nil end
+    local c = char(); local bp = plr:FindFirstChild("Backpack")
+    for _, n in ipairs(names) do
+        local t = (c and c:FindFirstChild(n)) or (bp and bp:FindFirstChild(n))
+        if t and t:IsA("Tool") then pcall(function() h:EquipTool(t) end); return t end
+    end
+    return nil
+end
+local function activateAll()
+    local c = char(); if not c then return end
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") then pcall(function() t:Activate() end) end
+    end
+end
+local function attackRoot(root)
+    local r = hrp(); if not r or not root or not root.Parent then return end
+    equipByName({"Knife","Gun","Revolver","Pistol"})
+    local t0 = os.clock()
+    while root.Parent and os.clock() - t0 < 3 do
+        local rr = hrp(); if not rr then break end
+        local off = rr.Position - root.Position
+        local dir = (off.Magnitude > 0.1) and off.Unit or Vector3.new(0, 0, 1)
+        rr.CFrame = CFrame.new(root.Position + dir * 2.5)
+        activateAll()
+        task.wait(0.1)
+    end
+end
+
 local function nearestMurdererDist()
     local me = hrp(); if not me then return nil end
     local best
@@ -411,18 +467,22 @@ end
 
 local function hideUnder()
     S.hiding = true
+    local h = hum()
     local me = hrp()
     local base = lastSafe and lastSafe.Position or (me and me.Position) or Vector3.zero
-    local hidePos = Vector3.new(base.X, base.Y - 32, base.Z)
+    local hidePos = Vector3.new(base.X, base.Y - math.max(20, S.underDepth or 20), base.Z)
+    if me then me.Anchored = true end
+    if h then h.PlatformStand = true; h.AutoRotate = false end
     local t0 = os.clock()
-    while S.farm and os.clock() - t0 < 25 do
+    while S.farm and os.clock() - t0 < 40 do
         local d = nearestMurdererDist()
         if not d or d > S.dangerRadius * 1.6 then break end
         local cur = hrp()
         if cur then cur.CFrame = CFrame.new(hidePos) end
-        if cur and cur.Position.Y < base.Y - 90 then cur.CFrame = CFrame.new(base + Vector3.new(0, 3, 0)) end
-        task.wait(0.25)
+        task.wait(0.2)
     end
+    local cur = hrp(); if cur then cur.Anchored = false end
+    if h then h.PlatformStand = false; h.AutoRotate = true end
     S.hiding = false
     if lastSafe and S.farm then flyToPos(lastSafe.Position + Vector3.new(0, 3, 0), function() return S.farm end) end
 end
@@ -713,6 +773,18 @@ local function buildUI()
     xp:AddSlider("UnderDepth", { Title = "Profundidade (por baixo)", Min = 6, Max = 40, Default = S.underDepth, Rounding = 0 }):OnChanged(function(v) S.underDepth = v end)
     xp:AddToggle("SafeFarm", { Title = "Esconder quando assassino perto", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     xp:AddSlider("Danger", { Title = "Raio de perigo", Min = 20, Max = 120, Default = S.dangerRadius, Rounding = 0 }):OnChanged(function(v) S.dangerRadius = v end)
+
+    local xc = Tabs.Misc:AddSection("Combate")
+    xc:AddParagraph({ Title = "Meu papel", Content = "muda por round" })
+    xc:AddButton({ Title = "Ver meu papel", Callback = function() log("papel atual: " .. myRole()) end })
+    xc:AddButton({ Title = "Matar Xerife (se assassino)", Callback = function()
+        local r = roleRoots("sheriff")[1]
+        if r then task.spawn(attackRoot, r) else log("sem xerife") end
+    end })
+    xc:AddButton({ Title = "Matar Assassino (se xerife)", Callback = function()
+        local r = roleRoots("murderer")[1]
+        if r then task.spawn(attackRoot, r) else log("sem assassino") end
+    end })
 
     -- ANTI
     local ag = Tabs.Anti:AddSection(tr("anti"))
