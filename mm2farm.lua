@@ -812,7 +812,7 @@ end)
 -- UI
 -- ============================================================
 local UI_LAYOUT = "side"
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@76c5a387ed51d67ffa46ee3c92f758cbe1b3ba48/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@05378bb15a9afe8aea62714f0e223af2450d941c/nyxui.lua"
 
 local function loadLib()
     local lib
@@ -849,6 +849,7 @@ local function buildUI(layout)
     local T = {}
     T.Farm = W:AddTab({ Title = "Farm", Icon = "farm" })
     T.Player = W:AddTab({ Title = "Player", Icon = "player" })
+    T.ESP = W:AddTab({ Title = "ESP", Icon = "esp" })
     T.Anti = W:AddTab({ Title = "Anti", Icon = "anti" })
     T.Mov = W:AddTab({ Title = "Mov", Icon = "move" })
     T.Misc = W:AddTab({ Title = "Misc", Icon = "misc" })
@@ -867,16 +868,30 @@ local function buildUI(layout)
     -- PLAYER
     local ps = T.Player:AddSection("Jogadores")
     playerPara = ps:AddParagraph({ Title = "Lista", Content = "..." })
-    ps:AddToggle("markMurderer", { Title = "Marcar Assassino", Default = false }):OnChanged(function(v) S.markMurderer = v end)
-    ps:AddToggle("markSheriff", { Title = "Marcar Xerife", Default = false }):OnChanged(function(v) S.markSheriff = v end)
-    ps:AddToggle("markInnocent", { Title = "Marcar Inocentes", Default = false }):OnChanged(function(v) S.markInnocent = v end)
-    ps:AddToggle("markAll", { Title = "Marcar todos", Default = false }):OnChanged(function(v) S.markAll = v end)
-    ps:AddToggle("espPlayers", { Title = "ESP Players (nome + papel)", Default = false }):OnChanged(function(v) S.espPlayers = v end)
     local pb = T.Player:AddSection("Acoes")
     pb:AddButton({ Title = "Atualizar lista", Callback = function() refreshPlayers() end })
     pb:AddButton({ Title = "Reset (morrer)", Callback = function() local h = hum(); if h then h.Health = 0 end end })
     pb:AddButton({ Title = "Rejoin", Callback = function() pcall(function() TeleportService:Teleport(game.PlaceId, plr) end) end })
     pb:AddButton({ Title = "Trocar de servidor", Callback = function() serverHop() end })
+
+    -- ESP
+    local e1 = T.ESP:AddSection("Moedas")
+    e1:AddToggle("espCoin", { Title = "ESP Coin", Default = false }):OnChanged(function(v)
+        S.esp = v
+        if v then
+            local n = #collectibles(true)
+            log("ESP coin on: " .. n .. " moedas encontradas")
+        end
+    end)
+
+    local e2 = T.ESP:AddSection("Players")
+    e2:AddToggle("espPlayers", { Title = "ESP Players (nome + papel + distancia)", Default = false }):OnChanged(function(v) S.espPlayers = v end)
+
+    local e3 = T.ESP:AddSection("Marcas de papel")
+    e3:AddToggle("markMurderer", { Title = "Marcar Assassino", Default = false }):OnChanged(function(v) S.markMurderer = v end)
+    e3:AddToggle("markSheriff", { Title = "Marcar Xerife", Default = false }):OnChanged(function(v) S.markSheriff = v end)
+    e3:AddToggle("markInnocent", { Title = "Marcar Inocentes", Default = false }):OnChanged(function(v) S.markInnocent = v end)
+    e3:AddToggle("markAll", { Title = "Marcar todos", Default = false }):OnChanged(function(v) S.markAll = v end)
 
     -- ANTI
     local as = T.Anti:AddSection("Protecao")
@@ -918,15 +933,6 @@ local function buildUI(layout)
     end)
 
     -- MISC
-    local mi = T.Misc:AddSection("Visual")
-    mi:AddToggle("espCoin", { Title = "ESP Coin", Default = false }):OnChanged(function(v)
-        S.esp = v
-        if v then
-            local n = #collectibles(true)
-            log("ESP coin on: " .. n .. " moidas encontradas")
-        end
-    end)
-    mi:AddToggle("espPlayersMisc", { Title = "ESP Players", Default = false }):OnChanged(function(v) S.espPlayers = v end)
     local md = T.Misc:AddSection("Debug")
     md:AddButton({ Title = "Diagnosticar moedas", Callback = function() diagnoseCoins() end })
     local mc = T.Misc:AddSection("Farm")
