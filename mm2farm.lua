@@ -455,10 +455,18 @@ local function attackRoot(root)
     end
 end
 
-local function nearestMurdererDist()
+-- ameaça: assassino sempre; se eu for assassino, o xerife também
+local function dangerRoots()
+    local out = murdererRoots()
+    if myRole() == "ASSASSINO" then
+        for _, r in ipairs(roleRoots("sheriff")) do out[#out+1] = r end
+    end
+    return out
+end
+local function nearestDangerDist()
     local me = hrp(); if not me then return nil end
     local best
-    for _, r in ipairs(murdererRoots()) do
+    for _, r in ipairs(dangerRoots()) do
         local d = (r.Position - me.Position).Magnitude
         if not best or d < best then best = d end
     end
@@ -475,7 +483,7 @@ local function hideUnder()
     if h then h.PlatformStand = true; h.AutoRotate = false end
     local t0 = os.clock()
     while S.farm and os.clock() - t0 < 40 do
-        local d = nearestMurdererDist()
+        local d = nearestDangerDist()
         if not d or d > S.dangerRadius * 1.6 then break end
         local cur = hrp()
         if cur then cur.CFrame = CFrame.new(hidePos) end
@@ -491,7 +499,7 @@ local function farmLoop()
     while S.farm do
         local danger = false
         if S.safeFarm then
-            local d = nearestMurdererDist()
+            local d = nearestDangerDist()
             if d and d < S.dangerRadius then danger = true end
         end
         if danger then
