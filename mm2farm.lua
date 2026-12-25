@@ -212,6 +212,22 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
+-- watchdog: fora do farm/round, garante que não fica preso no ar nem com state travado
+task.spawn(function()
+    while task.wait(0.5) do
+        if not S.roundActive and not S.hiding then
+            local h = hum()
+            if h then
+                if h.PlatformStand then h.PlatformStand = false end
+                if h:GetState() == Enum.HumanoidStateType.Physics then
+                    pcall(function() h:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+                end
+                if not h.AutoRotate then h.AutoRotate = true end
+            end
+        end
+    end
+end)
+
 local function flyToPos(target, keepGoing, speed)
     local h = hum(); local r = hrp(); if not h or not r then return end
     h.PlatformStand = true
@@ -342,7 +358,6 @@ local function smartGo(part)
     h.PlatformStand = true
     h.WalkSpeed = 0
     h.AutoRotate = false
-    pcall(function() h:ChangeState(Enum.HumanoidStateType.Physics) end)
 
     local function targetPos()
         if S.underFarm then
