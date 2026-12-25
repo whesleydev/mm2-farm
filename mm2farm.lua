@@ -1,5 +1,5 @@
 --[[
-    Nyx Hub | MM2 Farm  (NyxUI, single file)
+    Haruki's | MM2 Farm  (NyxUI engine, single file)
     layers: Discover / Net / Farm / UI
     loadstring(game:HttpGet("https://is.gd/XXXXXX"))()
 ]]
@@ -15,6 +15,24 @@ local VirtualUser = game:GetService("VirtualUser")
 
 local plr = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
+
+local function char() return plr.Character end
+local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
+local function hrp() local c = char(); return c and c:FindFirstChild("HumanoidRootPart") end
+
+local S = {
+    walkSpeed = 20, jumpPower = 50,
+    noclip = true, autoNoclip = true,
+    antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
+    esp = false, espPlayers = false,
+    markMurderer = false, markSheriff = false, markInnocent = false, markAll = false,
+    safeFarm = true, dangerRadius = 55, hiding = false,
+    underFarm = false, underDepth = 14,
+    flyCoins = false, flySpeed = 120, delay = 0.05, range = 250, collectRadius = 22,
+    farm = false, roundActive = false, roundMiss = 0,
+    savePoint = nil, saveCooldown = 0, threatLast = nil, threatStrikes = 0,
+    method = "Fly", theme = "Nyx", glass = true,
+}
 
 -- ============================================================
 -- LOG
@@ -686,6 +704,10 @@ function Farm.PhysicalCoins(timeout)
 end
 
 function Farm.CollectCoins()
+    if S.safeFarm and updateDanger and updateDanger() then
+        if smartSave then smartSave() end
+        return false
+    end
     local path = Net.findRemote({"coin", "collect", "pickup"}, COMBAT_WORDS)
     if path and not Farm.broken[path] then
         local before = Farm.Snapshot()
@@ -921,6 +943,384 @@ function Farm.Status()
     }
 end
 
+
+-- ============================================================
+-- ROLES / SAFE / ESP (restored)
+-- ============================================================
+local rolesSnapshot
+
+local function toolHas(p, kws)
+    local c = p.Character; local bp = p:FindFirstChild("Backpack")
+    local list = {}; if c then table.insert(list, c) end; if bp then table.insert(list, bp) end
+    for _, cont in ipairs(list) do
+        for _, t in ipairs(cont:GetChildren()) do
+            if t:IsA("Tool") then
+                local n = t.Name:lower()
+                for _, kw in ipairs(kws) do if n:find(kw) then return true end end
+            end
+        end
+    end
+    return false
+end
+
+function rolesSnapshot()
+    local murderer, sheriff, any = {}, {}, false
+    for _, p in ipairs(Players:GetPlayers()) do
+        if toolHas(p, {"knife"}) then murderer[p] = true; any = true end
+        if toolHas(p, {"gun", "revolver", "pistol"}) then sheriff[p] = true; any = true end
+    end
+    return murderer, sheriff, any
+end
+
+function myRole()
+    if toolHas(plr, {"knife"}) then return "ASSASSINO" end
+    if toolHas(plr, {"gun", "revolver", "pistol"}) then return "XERIFE" end
+    return "Inocente"
+end
+
+function murdererRoots()
+    local m = rolesSnapshot()
+    local out = {}
+    for p in pairs(m) do
+        if p ~= plr then
+            local c = p.Character
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if r then table.insert(out, r) end
+        end
+    end
+    return out
+end
+
+function roleRoots(kind)
+    local m, sh = rolesSnapshot()
+    local tbl = (kind == "sheriff") and sh or m
+    local out = {}
+    for p in pairs(tbl) do
+        if p ~= plr then
+            local c = p.Character
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if r then out[#out + 1] = r end
+        end
+    end
+    return out
+end
+
+function dangerRoots()
+    local out = murdererRoots()
+    if myRole() == "ASSASSINO" then
+        for _, r in ipairs(roleRoots("sheriff")) do out[#out + 1] = r end
+    end
+    return out
+end
+
+function nearestDangerDist()
+    local me = hrp(); if not me then return nil end
+    local best
+    for _, r in ipairs(dangerRoots()) do
+        local d = (r.Position - me.Position).Magnitude
+        if not best or d < best then best = d end
+    end
+    return best
+end
+
+local lastSafe = nil
+local voidStrikes = 0
+
+function updateSafe()
+    local r = hrp(); local h = hum()
+    if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then lastSafe = r.CFrame end
+end
+
+function rescueVoid()
+    if S.hiding then return end
+    local r = hrp(); if not r then return end
+    local fy = lastSafe and lastSafe.Position.Y or 0
+    local margin = (Farm.running or S.flyCoins) and 55 or 12
+    if r.Position.Y < fy - margin or r.Position.Y < -35 then
+        voidStrikes = voidStrikes + 1
+        local dest = lastSafe and (lastSafe + Vector3.new(0, 3, 0)) or nil
+        if not dest then
+            local sp = Workspace:FindFirstChildOfClass("SpawnLocation")
+            if sp then dest = sp.CFrame + Vector3.new(0, 5, 0) end
+        end
+        if dest then r.CFrame = dest end
+        local h = hum()
+        if h then h:ChangeState(Enum.HumanoidStateType.GettingUp); h.PlatformStand = false end
+    end
+end
+
+RunService.Heartbeat:Connect(function() updateSafe(); if S.antiVoid then rescueVoid() end end)
+
+plr.CharacterAdded:Connect(function(c)
+    lastSafe = nil; task.wait(1)
+    local h = c:FindFirstChildOfClass("Humanoid")
+    if h then h.WalkSpeed = S.walkSpeed; h.JumpPower = S.jumpPower end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local active = S.noclip or S.autoNoclip or Farm.running or S.flyCoins
+    if not active then return end
+    local c = char(); if not c then return end
+    for _, p in ipairs(c:GetDescendants()) do
+        if p:IsA("BasePart") and p.CanCollide then p.CanCollide = false end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.5) do
+        S.roundActive = roundActive()
+        if not S.roundActive and not S.hiding then
+            local h = hum()
+            if h then
+                if h.PlatformStand then h.PlatformStand = false end
+                if h:GetState() == Enum.HumanoidStateType.Physics then
+                    pcall(function() h:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+                end
+                if not h.AutoRotate then h.AutoRotate = true end
+            end
+        end
+    end
+end)
+
+function flyToPos(target, keepGoing, speed)
+    local h = hum(); local r = hrp(); if not h or not r then return end
+    h.PlatformStand = true
+    local spd = speed or S.flySpeed
+    while keepGoing() do
+        local cur = hrp(); if not cur then break end
+        local dir = target - cur.Position
+        local dist = dir.Magnitude
+        if dist < 3 then break end
+        local dt = task.wait(0.02)
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(spd * dt, dist)
+    end
+    if h then h.PlatformStand = false end
+end
+
+function flyTo(part, keepGoing)
+    local h = hum(); local r = hrp(); if not h or not r then return end
+    h.PlatformStand = true
+    while keepGoing() do
+        local cur = hrp(); if not cur or not part.Parent then break end
+        local dir = (getPos(part) or cur.Position) - cur.Position
+        local dist = dir.Magnitude
+        if dist < 3 then break end
+        local dt = task.wait(0.02)
+        local jitter = 0.9 + math.random() * 0.2
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * jitter * dt, dist)
+    end
+    if h then h.PlatformStand = false end
+end
+
+function walkTo(part, keepGoing)
+    local h = hum(); if not h then return end
+    local pos = getPos(part); if not pos then return end
+    h:MoveTo(pos)
+    while keepGoing() do
+        local r = hrp(); if not r or not part.Parent then break end
+        local p2 = getPos(part); if not p2 then break end
+        if (r.Position - p2).Magnitude < 4 then break end
+        task.wait(0.1)
+    end
+end
+
+function saveTop()
+    local me = hrp(); if not me then return end
+    local px, pz = me.Position.X, me.Position.Z
+    local maxY = me.Position.Y
+    for _, p in ipairs(Workspace:GetDescendants()) do
+        if p:IsA("BasePart") and math.abs(p.Position.X - px) < 250 and math.abs(p.Position.Z - pz) < 250 then
+            if p.Position.Y > maxY then maxY = p.Position.Y end
+        end
+    end
+    S.savePoint = Vector3.new(px, maxY + 4, pz)
+    pcall(function() me.CFrame = CFrame.new(S.savePoint) end)
+    log("ponto seguro salvo")
+end
+
+function smartSave()
+    local me = hrp(); if not me or not S.savePoint then return false end
+    local now = os.clock()
+    if now < (S.saveCooldown or 0) then return false end
+    local d = nearestDangerDist()
+    if not d or d > S.dangerRadius then return false end
+    if (me.Position - S.savePoint).Magnitude < 8 then return false end
+    pcall(function() me.CFrame = CFrame.new(S.savePoint) end)
+    S.saveCooldown = now + 5
+    return true
+end
+
+function updateDanger()
+    local d = nearestDangerDist()
+    if not d then S.threatLast = nil; S.threatStrikes = 0; return false end
+    if d > S.dangerRadius * 1.3 then S.threatLast = d; S.threatStrikes = 0; return false end
+    if S.threatLast and d < S.threatLast - 0.4 then
+        S.threatStrikes = (S.threatStrikes or 0) + 1
+    else
+        S.threatStrikes = math.max(0, (S.threatStrikes or 0) - 1)
+    end
+    S.threatLast = d
+    return (d < 14) or ((S.threatStrikes or 0) >= 3)
+end
+
+function bagFull()
+    local pg = plr:FindFirstChild("PlayerGui")
+    local mg = pg and mg:FindFirstChild("MainGUI")
+    local g = mg and mg:FindFirstChild("Game")
+    local cb = g and g:FindFirstChild("CoinBags")
+    if not cb then return false end
+    for _, d in ipairs(cb:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Name == "Coins" and d.Text == "40" then return true end
+    end
+    return false
+end
+
+-- coin ESP
+local espFolder = Instance.new("Folder"); espFolder.Name = "NyxESP"; espFolder.Parent = Workspace
+local espMap = {}
+RunService.Heartbeat:Connect(function()
+    if not S.esp then
+        if next(espMap) then for _, hl in pairs(espMap) do pcall(function() hl:Destroy() end) end espMap = {} end
+        return
+    end
+    for _, part in ipairs(coinList()) do
+        if part.Parent and not espMap[part] then
+            local hl = Instance.new("Highlight")
+            hl.FillColor = Color3.fromRGB(255, 210, 60); hl.FillTransparency = 0.5
+            hl.OutlineColor = Color3.fromRGB(255, 240, 150); hl.Adornee = part; hl.Parent = espFolder
+            espMap[part] = hl
+        end
+    end
+    for part, hl in pairs(espMap) do if not part.Parent then pcall(function() hl:Destroy() end); espMap[part] = nil end end
+end)
+
+-- player marks + ESP
+local pvMap = {}
+local ROLE_COLOR = {
+    ASSASSINO = Color3.fromRGB(255, 60, 60),
+    XERIFE = Color3.fromRGB(60, 140, 255),
+    Inocente = Color3.fromRGB(60, 220, 120),
+}
+local pgui = plr:WaitForChild("PlayerGui")
+
+local function clearPv(rec)
+    if rec.hl then pcall(function() rec.hl:Destroy() end) end
+    if rec.bg then pcall(function() rec.bg:Destroy() end) end
+end
+
+RunService.Heartbeat:Connect(function()
+    local murderer, sheriff, any = rolesSnapshot()
+    local seen = {}
+    local me = hrp()
+    local myPos = me and me.Position or Vector3.zero
+    for _, p in ipairs(Players:GetPlayers()) do
+        seen[p] = true
+        if p ~= plr then
+            local role
+            if murderer[p] then role = "ASSASSINO"
+            elseif sheriff[p] then role = "XERIFE"
+            elseif any then role = "Inocente"
+            else role = "?" end
+            local color = ROLE_COLOR[role] or Color3.fromRGB(200, 200, 200)
+            local mark = S.markAll
+                or (S.markMurderer and role == "ASSASSINO")
+                or (S.markSheriff and role == "XERIFE")
+                or (S.markInnocent and role == "Inocente")
+            local chr = p.Character
+            local head = chr and (chr:FindFirstChild("Head") or chr:FindFirstChild("HumanoidRootPart"))
+            local root = chr and chr:FindFirstChild("HumanoidRootPart")
+            local rec = pvMap[p]
+            if (mark or S.espPlayers) and head then
+                if not rec then rec = {}; pvMap[p] = rec end
+                if mark then
+                    if not rec.hl or not rec.hl.Parent then
+                        rec.hl = Instance.new("Highlight"); rec.hl.Parent = chr
+                    end
+                    rec.hl.Adornee = chr
+                    rec.hl.FillColor = color; rec.hl.FillTransparency = 0.6; rec.hl.OutlineColor = color
+                elseif rec.hl then
+                    rec.hl:Destroy(); rec.hl = nil
+                end
+                if S.espPlayers then
+                    if not rec.bg or not rec.bg.Parent then
+                        local bg = Instance.new("BillboardGui")
+                        bg.Name = "NyxPV"; bg.Size = UDim2.new(0, 150, 0, 34); bg.AlwaysOnTop = true
+                        bg.StudsOffset = Vector3.new(0, 2.5, 0); bg.Parent = pgui
+                        local nameL = Instance.new("TextLabel")
+                        nameL.Size = UDim2.new(1, 0, 0, 16); nameL.BackgroundTransparency = 1
+                        nameL.Font = Enum.Font.GothamBold; nameL.TextSize = 13; nameL.TextStrokeTransparency = 0.6
+                        nameL.Parent = bg
+                        local roleL = Instance.new("TextLabel")
+                        roleL.Size = UDim2.new(1, 0, 0, 14); roleL.Position = UDim2.new(0, 0, 0, 16)
+                        roleL.BackgroundTransparency = 1; roleL.Font = Enum.Font.Gotham; roleL.TextSize = 11
+                        roleL.TextStrokeTransparency = 0.6; roleL.Parent = bg
+                        rec.bg = bg; rec.nameL = nameL; rec.roleL = roleL
+                    end
+                    rec.bg.Adornee = head
+                    local dist = root and math.floor((root.Position - myPos).Magnitude) or 0
+                    rec.nameL.Text = p.Name .. "  [" .. dist .. "m]"
+                    rec.roleL.Text = role
+                    rec.nameL.TextColor3 = color
+                    rec.roleL.TextColor3 = color
+                elseif rec.bg then
+                    rec.bg:Destroy(); rec.bg = nil; rec.nameL = nil; rec.roleL = nil
+                end
+            elseif rec then
+                clearPv(rec); pvMap[p] = nil
+            end
+        end
+    end
+    for p, rec in pairs(pvMap) do
+        if not seen[p] then clearPv(rec); pvMap[p] = nil end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.3) do
+        local h = hum()
+        if h then
+            if S.antiRagdoll then
+                local st = h:GetState()
+                if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.FallingDown then
+                    h:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end
+                pcall(function() h.PlatformStand = false end)
+            end
+            if S.antiFreeze and h.WalkSpeed == 0 and not S.flyCoins and not Farm.running then
+                h.WalkSpeed = S.walkSpeed
+            end
+        end
+    end
+end)
+
+function applyAntiKick()
+    pcall(function()
+        local mt = getrawmetatable(game); setreadonly(mt, false); local old = mt.__namecall
+        mt.__namecall = newcclosure(function(self, ...)
+            if getnamecallmethod() == "Kick" and self == plr then return end
+            return old(self, ...)
+        end)
+        setreadonly(mt, true)
+    end)
+end
+
+function serverHop()
+    task.spawn(function()
+        local ok = pcall(function()
+            local raw = game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+            local data = HttpService:JSONDecode(raw)
+            for _, s in ipairs(data.data or {}) do
+                if s.id ~= game.JobId and (s.playing or 0) < (s.maxPlayers or 0) then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, plr)
+                    return
+                end
+            end
+            TeleportService:Teleport(game.PlaceId, plr)
+        end)
+        if not ok then pcall(function() TeleportService:Teleport(game.PlaceId, plr) end) end
+    end)
+end
+
 -- ============================================================
 -- ANTI AFK
 -- ============================================================
@@ -953,7 +1353,7 @@ end
 -- ============================================================
 -- UI
 -- ============================================================
-local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@445a8091aca04d8ad460f2247eb1be196fb0a1b8/nyxui.lua"
+local LIB_URL = "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@8af15bb8044baac11d018e2549600f14de2ac0fc/nyxui.lua"
 
 local function loadLib()
     local urls = {
@@ -1056,27 +1456,57 @@ local function buildReport()
     return table.concat(lines, "\n")
 end
 
+local function refreshPlayers()
+    if not playerPara then return end
+    local murderer, sheriff, any = rolesSnapshot()
+    local lines = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        local role
+        if murderer[p] then role = "ASSASSINO"
+        elseif sheriff[p] then role = "XERIFE"
+        elseif any then role = "Inocente"
+        else role = "?" end
+        local tag = (p == plr) and " (voce)" or ""
+        table.insert(lines, p.Name .. tag .. "  ->  " .. role)
+    end
+    local txt = table.concat(lines, "\n")
+    pcall(function() playerPara:SetDesc(txt) end)
+    pcall(function() playerPara:SetValue(txt) end)
+end
+
+task.spawn(function()
+    while task.wait(2) do
+        if playerPara then pcall(refreshPlayers) end
+    end
+end)
+
 local UI_LAYOUT = "side"
+local DEV_MODE = Store.Get("dev", false)
 
 local function buildUI(layout)
     layout = layout or UI_LAYOUT
     UI_LAYOUT = layout
     local Lib = loadLib()
-    local W = Lib:Window({ Title = "Nyx", Version = "v9.2", Subtitle = "mm2 farm", Theme = "Nyx", Decor = false, Layout = layout })
+    local W = Lib:Window({ Title = "Haruki's", Version = "v6.6", Subtitle = "mm2 farm", Theme = S.theme, Decor = true, Layout = layout })
     UI.Window = W
 
-    local FarmTab = W:AddTab({ Title = "Farm", Icon = "farm" })
-    local DumpTab = W:AddTab({ Title = "Dump", Icon = "dump" })
-    local ConfigTab = W:AddTab({ Title = "Config", Icon = "config" })
-    local LogTab = W:AddTab({ Title = "Log", Icon = "logs" })
-    UI.Tabs = { Farm = FarmTab, Dump = DumpTab, Config = ConfigTab, Log = LogTab }
+    Tabs = {}
+    Tabs.Farm = W:AddTab({ Title = "Farm", Icon = "farm" })
+    Tabs.Player = W:AddTab({ Title = "Player", Icon = "player" })
+    Tabs.Anti = W:AddTab({ Title = "Anti", Icon = "anti" })
+    Tabs.Mov = W:AddTab({ Title = "Mov", Icon = "move" })
+    Tabs.Misc = W:AddTab({ Title = "Misc", Icon = "misc" })
+    Tabs.Config = W:AddTab({ Title = "Config", Icon = "config" })
+    Tabs.Log = W:AddTab({ Title = "Log", Icon = "logs" })
+    if DEV_MODE then Tabs.Dump = W:AddTab({ Title = "Dump", Icon = "dump" }) end
 
-    -- FARM TAB
-    local fs = FarmTab:AddSection("Status")
+    -- FARM
+    local fs = Tabs.Farm:AddSection("Status")
     UI.farmStatus = fs:AddParagraph({ Title = "Farm", Content = "-" })
 
-    local fa = FarmTab:AddSection("Acoes")
-    fa:AddToggle("master", { Title = "Start / Stop Farm", Default = false }):OnChanged(function(v)
+    local fa = Tabs.Farm:AddSection("Acoes")
+    fa:AddToggle("master", { Title = "Start / Stop Farm", Default = Farm.running }):OnChanged(function(v)
+        S.farm = v
         if v then Farm.StartLoop(Farm.cfg) else Farm.StopLoop() end
     end)
     fa:AddToggle("coins", { Title = "Coletar moedas", Default = true }):OnChanged(function(v) Farm.cfg.coins = v end)
@@ -1086,180 +1516,191 @@ local function buildUI(layout)
     fa:AddToggle("drop", { Title = "Drop pickup", Default = false }):OnChanged(function(v) Farm.cfg.dropPickup = v end)
     fa:AddToggle("trade", { Title = "Trade (1/min, off por padrao)", Default = false }):OnChanged(function(v) Farm.cfg.trade = v end)
 
-    local fc = FarmTab:AddSection("Crates")
-    UI.cratesPara = fc:AddParagraph({ Title = "Crates descobertos", Content = "Scan Modules na aba Dump" })
-    fc:AddButton({ Title = "Rescan modules", Callback = function()
-        Discover.Modules()
-        local names = Discover.CrateNames()
-        if UI.cratesPara then UI.cratesPara:SetDesc(#names > 0 and table.concat(names, "\n") or "nenhum crate encontrado") end
-    end })
-    local crateInput = fc:AddInput("crateName", { Title = "Nome do crate", Default = "", Placeholder = "ex: Basic" })
-    local crateCount = fc:AddInput("crateCount", { Title = "Quantidade (max 1/s)", Default = "1", Placeholder = "1" })
+    local fc = Tabs.Farm:AddSection("Crates / Reward")
     fc:AddButton({ Title = "Abrir crate agora", Callback = function()
-        local res = Farm.OpenCrate(crateInput:Get(), tonumber(crateCount:Get()) or 1)
-        log("crate: " .. tostring(res.ok) .. " " .. tostring(res.reason or res.key or ""))
+        local res = Farm.OpenCrate("", 1); log("crate: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
     end })
     fc:AddButton({ Title = "Equip Best agora", Callback = function()
-        local res = Farm.EquipBest()
-        log("equip: " .. tostring(res.ok) .. " " .. tostring(res.reason or res.item or ""))
+        local res = Farm.EquipBest(); log("equip: " .. tostring(res.ok) .. " " .. tostring(res.reason or res.item or ""))
     end })
     fc:AddButton({ Title = "Daily agora", Callback = function()
-        local res = Farm.ClaimDaily()
-        log("daily: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
+        local res = Farm.ClaimDaily(); log("daily: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
     end })
     fc:AddButton({ Title = "Spin agora", Callback = function()
-        local res = Farm.Spin()
-        log("spin: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
+        local res = Farm.Spin(); log("spin: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
     end })
     local codeIn = fc:AddInput("code", { Title = "Redeem code", Default = "", Placeholder = "codigo" })
     fc:AddButton({ Title = "Resgatar codigo", Callback = function()
-        local res = Farm.RedeemCode(codeIn:Get())
-        log("code: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
+        local res = Farm.RedeemCode(codeIn:Get()); log("code: " .. tostring(res.ok) .. " " .. tostring(res.reason or ""))
     end })
 
-    local ft = FarmTab:AddSection("Timing")
+    local ft = Tabs.Farm:AddSection("Timing")
     ft:AddInput("interval", { Title = "Interval (ms)", Default = "100", Placeholder = "100" }):OnChanged(function(v)
         Farm.cfg.interval = (tonumber(v) or 100) / 1000
     end)
     ft:AddInput("retries", { Title = "Max retries", Default = "3", Placeholder = "3" }):OnChanged(function(v)
         Farm.cfg.maxRetries = tonumber(v) or 3
     end)
-    ft:AddInput("crateRate", { Title = "Crates por segundo", Default = "1", Placeholder = "1" }):OnChanged(function(v)
-        Farm.cfg.crateMaxPerSecond = math.min(tonumber(v) or 1, 1)
+
+    -- PLAYER
+    local ps = Tabs.Player:AddSection("Jogadores")
+    playerPara = ps:AddParagraph({ Title = "Lista", Content = "..." })
+    ps:AddToggle("markMurderer", { Title = "Marcar Assassino", Default = S.markMurderer }):OnChanged(function(v) S.markMurderer = v end)
+    ps:AddToggle("markSheriff", { Title = "Marcar Xerife", Default = S.markSheriff }):OnChanged(function(v) S.markSheriff = v end)
+    ps:AddToggle("markInnocent", { Title = "Marcar Inocentes", Default = S.markInnocent }):OnChanged(function(v) S.markInnocent = v end)
+    ps:AddToggle("markAll", { Title = "Marcar todos", Default = S.markAll }):OnChanged(function(v) S.markAll = v end)
+    ps:AddToggle("espPlayers", { Title = "ESP Players (nome + papel)", Default = S.espPlayers }):OnChanged(function(v) S.espPlayers = v end)
+    local pb = Tabs.Player:AddSection("Acoes")
+    pb:AddButton({ Title = "Atualizar lista", Callback = function() refreshPlayers() end })
+    pb:AddButton({ Title = "Reset (morrer)", Callback = function() local h = hum(); if h then h.Health = 0 end end })
+    pb:AddButton({ Title = "Rejoin", Callback = function() pcall(function() TeleportService:Teleport(game.PlaceId, plr) end) end })
+    pb:AddButton({ Title = "Trocar de servidor", Callback = function() serverHop() end })
+
+    -- ANTI
+    local as = Tabs.Anti:AddSection("Anti")
+    as:AddToggle("antiAfk", { Title = "Anti AFK", Default = S.antiAfk }):OnChanged(function(v)
+        S.antiAfk = v
+        if v then AntiAfk.Enable() else AntiAfk.Disable() end
+    end)
+    as:AddToggle("antiVoid", { Title = "Anti void", Default = S.antiVoid }):OnChanged(function(v) S.antiVoid = v end)
+    as:AddToggle("antiKick", { Title = "Anti kick", Default = S.antiKick }):OnChanged(function(v)
+        S.antiKick = v; if v then applyAntiKick() end
+    end)
+    as:AddToggle("antiRagdoll", { Title = "Anti ragdoll", Default = S.antiRagdoll }):OnChanged(function(v) S.antiRagdoll = v end)
+    as:AddToggle("antiFreeze", { Title = "Anti freeze", Default = S.antiFreeze }):OnChanged(function(v) S.antiFreeze = v end)
+
+    -- MOV
+    local ms = Tabs.Mov:AddSection("Movimento")
+    ms:AddInput("ws", { Title = "WalkSpeed", Default = tostring(S.walkSpeed), Placeholder = "20" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.walkSpeed = n; local h = hum(); if h then h.WalkSpeed = n end end
+    end)
+    ms:AddInput("jp", { Title = "JumpPower", Default = tostring(S.jumpPower), Placeholder = "50" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.jumpPower = n; local h = hum(); if h then h.JumpPower = n end end
+    end)
+    ms:AddToggle("noclip", { Title = "Noclip", Default = S.noclip }):OnChanged(function(v) S.noclip = v end)
+    ms:AddToggle("flyCoins", { Title = "Fly continuo (moedas)", Default = S.flyCoins }):OnChanged(function(v)
+        S.flyCoins = v
+        if v then
+            task.spawn(function()
+                while S.flyCoins do
+                    local c = coinList()[1]
+                    if c then flyTo(c, function() return S.flyCoins end) end
+                    task.wait(0.1)
+                end
+            end)
+        end
+    end)
+    ms:AddInput("flySpeed", { Title = "Velocidade voo", Default = tostring(S.flySpeed), Placeholder = "120" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.flySpeed = n end
     end)
 
-    -- DUMP TAB
-    local d1 = DumpTab:AddSection("Descoberta")
-    d1:AddButton({ Title = "Scan Remotes", Callback = function()
-        scanStatus("scanning remotes...")
-        local list = Discover.Remotes()
-        updateRemotesPanel()
-        scanStatus(#list .. " remotes")
-        log("scan remotes: " .. #list)
-    end })
-    d1:AddButton({ Title = "Scan Modules", Callback = function()
-        scanStatus("scanning modules...")
-        local map = Discover.Modules()
-        local okCount, errCount = 0, 0
-        for _, m in pairs(map) do if m.ok then okCount = okCount + 1 else errCount = errCount + 1 end end
-        scanStatus("modules ok=" .. okCount .. " erro=" .. errCount)
-        log("scan modules: ok=" .. okCount .. " erro=" .. errCount)
-    end })
-    d1:AddButton({ Title = "Scan State", Callback = function()
-        scanStatus("scanning state...")
-        Discover.Leaderstats(); Discover.Attributes(); Discover.Workspace(); Discover.CurrencyPaths()
-        updateCurrencyPanel()
-        local cur = Discover.CurrencyPaths()
-        local n = 0; for _ in pairs(cur) do n = n + 1 end
-        scanStatus("state: " .. n .. " currency")
-        log("scan state: " .. n .. " currency")
-    end })
-    d1:AddButton({ Title = "Scan All", Callback = function()
-        scanStatus("scanning all...")
-        Discover.All()
-        updateRemotesPanel(); updateCurrencyPanel()
-        scanStatus("scan completo | remotes=" .. #Discover.remotes .. " modules=" .. tostring((function() local n = 0 for _ in pairs(Discover.modules) do n = n + 1 end return n end)()))
-        log("scan all ok")
-    end })
-    UI.scanPara = d1:AddParagraph({ Title = "Scan", Content = "idle" })
-
-    local d2 = DumpTab:AddSection("Remotes")
-    UI.remotesPara = d2:AddParagraph({ Title = "Descobertos", Content = "clique em Scan Remotes" })
-
-    local d3 = DumpTab:AddSection("Trafego")
-    d3:AddButton({ Title = "Start Capture", Callback = function()
-        Net.Hook(); updateTrafficPanel()
-    end })
-    d3:AddButton({ Title = "Stop Capture", Callback = function()
-        Net.Unhook(); updateTrafficPanel()
-    end })
-    d3:AddButton({ Title = "Clear", Callback = function()
-        Net.traffic = {}; updateTrafficPanel()
-    end })
-    d3:AddButton({ Title = "Export JSON", Callback = function()
-        local p = Net.Export()
-        log(p and ("export ok: " .. p) or "export falhou (executor sem writefile)")
-    end })
-    d3:AddButton({ Title = "Copy Last", Callback = function()
-        local e = Net.traffic[1]
-        if not e then log("sem trafego"); return end
-        local txt = e.remote .. " " .. serialize(e.args)
-        if setClipboard(txt) then log("copiado: " .. txt) else log(txt) end
-    end })
-    UI.capturePara = d3:AddParagraph({ Title = "Status", Content = "○ idle" })
-    UI.trafficPara = d3:AddParagraph({ Title = "Chamadas", Content = "sem trafego capturado" })
-
-    local d4 = DumpTab:AddSection("Currency")
-    UI.currencyPara = d4:AddParagraph({ Title = "State", Content = "clique em Scan State" })
-
-    local d5 = DumpTab:AddSection("Report")
-    d5:AddButton({ Title = "Copy Report", Callback = function()
-        local txt = buildReport()
-        if setClipboard(txt) then log("report copiado (" .. #txt .. " chars)") else log("clipboard indisponivel") end
-    end })
-
-    -- CONFIG TAB
-    local c1 = ConfigTab:AddSection("Farm")
-    c1:AddToggle("roundGuard", { Title = "Round guard (nao farma em round)", Default = true }):OnChanged(function(v)
-        Farm.cfg.roundGuard = v; Store.Set("roundGuard", v)
+    -- MISC
+    local mi = Tabs.Misc:AddSection("Visual")
+    mi:AddToggle("espCoin", { Title = "ESP Coin", Default = S.esp }):OnChanged(function(v) S.esp = v end)
+    mi:AddToggle("espPlayersMisc", { Title = "ESP Players", Default = S.espPlayers }):OnChanged(function(v) S.espPlayers = v end)
+    local mc = Tabs.Misc:AddSection("Farm (ajustes)")
+    mc:AddToggle("safeFarm", { Title = "Safe farm (teleporta se assassino vem)", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
+    mc:AddInput("danger", { Title = "Raio de perigo", Default = tostring(S.dangerRadius), Placeholder = "55" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.dangerRadius = n end
     end)
-    c1:AddToggle("autoEquip", { Title = "Auto equip best", Default = true }):OnChanged(function(v)
-        Farm.cfg.equipBest = v; Store.Set("autoEquip", v)
+    mc:AddInput("range", { Title = "Range de busca", Default = tostring(S.range), Placeholder = "250" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.range = n end
     end)
-    c1:AddInput("equipMin", { Title = "Auto equip (min)", Default = "10", Placeholder = "0 = off" }):OnChanged(function(v)
-        Farm.cfg.autoEquipMinutes = tonumber(v) or 0
+    mc:AddInput("collect", { Title = "Raio de coleta", Default = tostring(S.collectRadius), Placeholder = "22" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.collectRadius = n end
+    end)
+    mc:AddInput("delay", { Title = "Delay", Default = tostring(S.delay), Placeholder = "0.05" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.delay = n end
+    end)
+    mc:AddToggle("underFarm", { Title = "Farm por baixo", Default = S.underFarm }):OnChanged(function(v) S.underFarm = v end)
+    mc:AddInput("underDepth", { Title = "Profundidade (por baixo)", Default = tostring(S.underDepth), Placeholder = "14" }):OnChanged(function(v)
+        local n = tonumber(v); if n then S.underDepth = n end
     end)
 
-    local c2 = ConfigTab:AddSection("Interface")
-    c2:AddToggle("topTabs", { Title = "Abas no topo (se lateral falhar)", Default = (UI_LAYOUT == "top") }):OnChanged(function(v)
+    -- CONFIG
+    local c2 = Tabs.Config:AddSection("Interface")
+    c2:AddDropdown("theme", { Title = "Tema", Values = Lib.Themes, Default = S.theme }):OnChanged(function(v)
+        S.theme = v; pcall(function() W:SetTheme(v) end)
+    end)
+    c2:AddToggle("glass", { Title = "Vidro (transparencia)", Default = S.glass }):OnChanged(function(v)
+        S.glass = v; pcall(function() W:SetGlass(v) end)
+    end)
+    c2:AddToggle("topTabs", { Title = "Abas no topo", Default = (UI_LAYOUT == "top") }):OnChanged(function(v)
         local target = v and "top" or "side"
         if target == UI_LAYOUT then return end
         if UI.Window then pcall(function() UI.Window:Destroy() end) end
         UI.Window = nil
-        task.defer(function()
-            local ok, err = pcall(buildUI, target)
-            if not ok then log("UI erro (layout): " .. tostring(err)) end
-        end)
+        task.defer(function() pcall(buildUI, target) end)
     end)
-    c2:AddDropdown("theme", { Title = "Tema", Values = Lib.Themes, Default = "Nyx" }):OnChanged(function(v)
-        pcall(function() W:SetTheme(v) end)
-    end)
-    c2:AddToggle("glass", { Title = "Vidro (transparencia)", Default = true }):OnChanged(function(v)
-        pcall(function() W:SetGlass(v) end)
+    c2:AddToggle("devMode", { Title = "Modo dev (aba Dump)", Default = DEV_MODE }):OnChanged(function(v)
+        DEV_MODE = v; Store.Set("dev", v)
+        if UI.Window then pcall(function() UI.Window:Destroy() end) end
+        UI.Window = nil
+        task.defer(function() pcall(buildUI, UI_LAYOUT) end)
     end)
 
-    local c3 = ConfigTab:AddSection("Dados")
-    c3:AddButton({ Title = "Reset LocalStorage", Callback = function()
-        Store.Reset(); log("storage resetado")
-    end })
-    c3:AddButton({ Title = "UI self-test", Callback = function()
-        local okD, dbg = pcall(function() return W:Debug() end)
-        if not okD then log("debug falhou: " .. tostring(dbg)); return end
-        for _, d in ipairs(dbg) do
-            log(string.format("tab %s vis=%s %.0fx%.0f @ %.0f,%.0f page=%s",
-                d.name, tostring(d.visible), d.width, d.height, d.x, d.y, tostring(d.pageVisible)))
-        end
-    end })
+    local c3 = Tabs.Config:AddSection("Dados")
+    c3:AddButton({ Title = "Reset LocalStorage", Callback = function() Store.Reset(); log("storage resetado") end })
     c3:AddButton({ Title = "Reset stats", Callback = function()
         Farm.actionsDone = 0; Farm.errors = 0; Farm.lastAction = "-"; Farm.lastResult = "-"
         updateFarmStatus()
     end })
 
-    -- LOG TAB
-    local l1 = LogTab:AddSection("Eventos")
-    LOG_PARA = l1:AddParagraph({ Title = "Log", Content = table.concat(LOGS, "\n") })
-    l1:AddButton({ Title = "Clear", Callback = function()
+    -- LOG
+    LOG_PARA = Tabs.Log:AddSection("Eventos"):AddParagraph({ Title = "Log", Content = table.concat(LOGS, "\n") })
+    Tabs.Log:AddSection("Acoes"):AddButton({ Title = "Clear", Callback = function()
         LOGS = {}; if LOG_PARA then LOG_PARA:SetDesc("") end
     end })
-    l1:AddButton({ Title = "Export Log", Callback = function()
-        local p = exportFile("nyx_mm2_log.txt", table.concat(LOGS, "\n"))
+    Tabs.Log:AddSection("+"):AddButton({ Title = "Export Log", Callback = function()
+        local p = exportFile("haruki_mm2_log.txt", table.concat(LOGS, "\n"))
         log(p and ("log export ok: " .. p) or "sem filesystem")
     end })
 
-    updateRemotesPanel()
-    updateCurrencyPanel()
-    updateTrafficPanel()
-    updateFarmStatus()
+    -- DUMP (dev)
+    if Tabs.Dump then
+        local d1 = Tabs.Dump:AddSection("Descoberta")
+        d1:AddButton({ Title = "Scan Remotes", Callback = function()
+            local list = Discover.Remotes(); updateRemotesPanel(); log("scan remotes: " .. #list)
+        end })
+        d1:AddButton({ Title = "Scan Modules", Callback = function()
+            Discover.Modules(); log("scan modules ok")
+        end })
+        d1:AddButton({ Title = "Scan State", Callback = function()
+            Discover.Leaderstats(); Discover.Attributes(); Discover.Workspace(); Discover.CurrencyPaths()
+            updateCurrencyPanel(); log("scan state ok")
+        end })
+        d1:AddButton({ Title = "Scan All", Callback = function()
+            Discover.All(); updateRemotesPanel(); updateCurrencyPanel(); log("scan all ok")
+        end })
+        UI.scanPara = d1:AddParagraph({ Title = "Scan", Content = "idle" })
+
+        local d2 = Tabs.Dump:AddSection("Remotes")
+        UI.remotesPara = d2:AddParagraph({ Title = "Descobertos", Content = "clique em Scan Remotes" })
+
+        local d3 = Tabs.Dump:AddSection("Trafego")
+        d3:AddButton({ Title = "Start Capture", Callback = function() Net.Hook(); updateTrafficPanel() end })
+        d3:AddButton({ Title = "Stop Capture", Callback = function() Net.Unhook(); updateTrafficPanel() end })
+        d3:AddButton({ Title = "Clear", Callback = function() Net.traffic = {}; updateTrafficPanel() end })
+        d3:AddButton({ Title = "Export JSON", Callback = function()
+            local path = Net.Export(); log(path and ("export: " .. path) or "export falhou")
+        end })
+        d3:AddButton({ Title = "Copy Last", Callback = function()
+            local e = Net.traffic[1]; if not e then return end
+            setClipboard(e.remote .. " " .. serialize(e.args))
+        end })
+        UI.capturePara = d3:AddParagraph({ Title = "Status", Content = "○ idle" })
+        UI.trafficPara = d3:AddParagraph({ Title = "Chamadas", Content = "sem trafego" })
+
+        local d4 = Tabs.Dump:AddSection("Currency")
+        UI.currencyPara = d4:AddParagraph({ Title = "State", Content = "clique em Scan State" })
+
+        Tabs.Dump:AddSection("Report"):AddButton({ Title = "Copy Report", Callback = function()
+            if setClipboard(buildReport()) then log("report copiado") end
+        end })
+    end
+
+    updateRemotesPanel(); updateCurrencyPanel(); updateTrafficPanel(); updateFarmStatus()
+    task.defer(function() refreshPlayers() end)
 end
 
 -- ============================================================
@@ -1277,7 +1718,7 @@ local function makeFloating()
     btn.Size = UDim2.new(0, 46, 0, 46)
     btn.Position = UDim2.new(0, 18, 0.5, -23)
     btn.BackgroundColor3 = Color3.fromRGB(26, 16, 42)
-    btn.Text = "N"
+    btn.Text = "H"
     btn.TextColor3 = Color3.fromRGB(168, 85, 247)
     btn.Font = Enum.Font.GothamBold
     btn.TextSize = 20
@@ -1295,6 +1736,11 @@ end
 -- BOOT
 -- ============================================================
 AntiAfk.Enable()
+if S.antiKick then pcall(applyAntiKick) end
+do
+    local h = hum()
+    if h then h.WalkSpeed = S.walkSpeed; h.JumpPower = S.jumpPower end
+end
 makeFloating()
 
 local function showError(msg)
@@ -1359,4 +1805,4 @@ task.spawn(function()
     end
 end)
 
-log("Nyx Hub MM2 Farm pronto")
+log("Haruki MM2 Farm pronto")
