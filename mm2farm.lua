@@ -16,6 +16,7 @@ local function char() return plr.Character end
 local function hrp() local c = char(); return c and c:FindFirstChild("HumanoidRootPart") end
 local function hum() local c = char(); return c and c:FindFirstChildOfClass("Humanoid") end
 local function log(m) print("[Nyx] " .. tostring(m)) end
+local rolesSnapshot
 
 -- ================= STATE =================
 local S = {
@@ -26,6 +27,7 @@ local S = {
     walkSpeed = 20, jumpPower = 50, fullbright = false,
     antiAfk = true, antiVoid = true, antiKick = true, antiRagdoll = true, antiFreeze = true,
     markMurderer = false, markSheriff = false, markInnocent = false, markAll = false, espPlayers = false,
+    safeFarm = false, hiding = false, dangerRadius = 50, recommended = false,
 }
 
 -- ================= TRANSLATIONS =================
@@ -169,18 +171,27 @@ end
 
 -- ================= LOGIC (once) =================
 local lastSafe = nil
+local voidStrikes = 0
 local function updateSafe()
     local r = hrp(); local h = hum()
     if r and h and h.FloorMaterial ~= Enum.Material.Air and r.Position.Y > -20 then lastSafe = r.CFrame end
 end
+-- anti-void agressivo: margem curta, checa todo frame, ignora durante safe-hide
 local function rescueVoid()
-    if S.farm or S.flyCoins then return end
+    if S.hiding then return end
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
-    if r.Position.Y < fy - 35 or r.Position.Y < -40 then
-        if lastSafe then r.CFrame = lastSafe + Vector3.new(0, 3, 0)
-        else local sp = Workspace:FindFirstChildOfClass("SpawnLocation"); if sp then r.CFrame = sp.CFrame + Vector3.new(0,5,0) end end
-        local h = hum(); if h then h:ChangeState(Enum.HumanoidStateType.GettingUp) end
+    local margin = (S.farm or S.flyCoins) and 55 or 12
+    if r.Position.Y < fy - margin or r.Position.Y < -35 then
+        voidStrikes = voidStrikes + 1
+        local dest = lastSafe and (lastSafe + Vector3.new(0, 3, 0)) or nil
+        if not dest then
+            local sp = Workspace:FindFirstChildOfClass("SpawnLocation")
+            if sp then dest = sp.CFrame + Vector3.new(0, 5, 0) end
+        end
+        if dest then r.CFrame = dest end
+        local h = hum()
+        if h then h:ChangeState(Enum.HumanoidStateType.GettingUp); h.PlatformStand = false end
     end
 end
 RunService.Heartbeat:Connect(function() updateSafe(); if S.antiVoid then rescueVoid() end end)
@@ -202,6 +213,21 @@ RunService.Stepped:Connect(function()
     end
 end)
 
+local function flyToPos(target, keepGoing, speed)
+    local h = hum(); local r = hrp(); if not h or not r then return end
+    h.PlatformStand = true
+    local spd = speed or S.flySpeed
+    while keepGoing() do
+        local cur = hrp(); if not cur then break end
+        local dir = target - cur.Position
+        local dist = dir.Magnitude
+        if dist < 3 then break end
+        local dt = task.wait(0.02)
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(spd * dt, dist)
+    end
+    if h then h.PlatformStand = false end
+end
+
 local function flyTo(part, keepGoing)
     local h = hum(); local r = hrp(); if not h or not r then return end
     h.PlatformStand = true
@@ -211,7 +237,8 @@ local function flyTo(part, keepGoing)
         local dist = dir.Magnitude
         if dist < 3 then break end
         local dt = task.wait(0.02)
-        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * dt, dist)
+        local jitter = 0.9 + math.random() * 0.2
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * jitter * dt, dist)
     end
     if h then h.PlatformStand = false end
 end
@@ -261,20 +288,22 @@ end
 
 local function nearestCoin() local l = getCoins(); return l[1] and l[1].part or nil end
 
--- voo inteligente: reto, com deteccao de travamento e timeout por moeda
+-- voo inteligente: reto, jitter anti-deteccao, stuck recovery e timeout por moeda
 local function smartGo(part)
     local h = hum(); local r = hrp(); if not h or not r then return end
     if S.method == "Walk" then return walkTo(part, function() return S.farm end) end
     h.PlatformStand = true
     local lastPos = r.Position
     local acc, start = 0, os.clock()
+    local reached = false
     while S.farm do
         local cur = hrp(); if not cur or not part.Parent then break end
         local dir = part.Position - cur.Position
         local dist = dir.Magnitude
-        if dist < 3.5 then break end
+        if dist < 3.5 then reached = true; break end
         local dt = task.wait(0.02)
-        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * dt, dist)
+        local jitter = 0.92 + math.random() * 0.16
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(S.flySpeed * jitter * dt, dist)
         acc = acc + dt
         if acc >= 0.5 then
             if (cur.Position - lastPos).Magnitude < 2 then
@@ -283,16 +312,65 @@ local function smartGo(part)
             lastPos = cur.Position
             acc = 0
         end
-        if os.clock() - start > 6 then blacklist[part] = tick() + 20; break end
+        if os.clock() - start > 5 then blacklist[part] = tick() + 20; break end
     end
+    if reached then blacklist[part] = tick() + 2 end
     h.PlatformStand = false
+end
+
+-- safe farm: achar assassino e esconder embaixo do mapa
+local function murdererRoots()
+    local m = rolesSnapshot()
+    local out = {}
+    for p in pairs(m) do
+        local c = p.Character
+        local r = c and c:FindFirstChild("HumanoidRootPart")
+        if r then table.insert(out, r) end
+    end
+    return out
+end
+local function nearestMurdererDist()
+    local me = hrp(); if not me then return nil end
+    local best
+    for _, r in ipairs(murdererRoots()) do
+        local d = (r.Position - me.Position).Magnitude
+        if not best or d < best then best = d end
+    end
+    return best
+end
+
+local function hideUnder()
+    S.hiding = true
+    local me = hrp()
+    local base = lastSafe and lastSafe.Position or (me and me.Position) or Vector3.zero
+    local hidePos = Vector3.new(base.X, base.Y - 32, base.Z)
+    local t0 = os.clock()
+    while S.farm and os.clock() - t0 < 25 do
+        local d = nearestMurdererDist()
+        if not d or d > S.dangerRadius * 1.6 then break end
+        local cur = hrp()
+        if cur then cur.CFrame = CFrame.new(hidePos) end
+        if cur and cur.Position.Y < base.Y - 90 then cur.CFrame = CFrame.new(base + Vector3.new(0, 3, 0)) end
+        task.wait(0.25)
+    end
+    S.hiding = false
+    if lastSafe and S.farm then flyToPos(lastSafe.Position + Vector3.new(0, 3, 0), function() return S.farm end) end
 end
 
 local function farmLoop()
     while S.farm do
-        local coin = pickSmart()
-        if coin then pcall(smartGo, coin); task.wait(S.delay)
-        else task.wait(0.3) end
+        local danger = false
+        if S.safeFarm then
+            local d = nearestMurdererDist()
+            if d and d < S.dangerRadius then danger = true end
+        end
+        if danger then
+            pcall(hideUnder)
+        else
+            local coin = pickSmart()
+            if coin then pcall(smartGo, coin); task.wait(S.delay)
+            else task.wait(0.25) end
+        end
     end
 end
 
@@ -301,7 +379,7 @@ local espFolder = Instance.new("Folder"); espFolder.Name = "NyxESP"; espFolder.P
 local espMap = {}
 RunService.Heartbeat:Connect(function()
     if not S.esp then
-        if next(espMap) then for _,o in pairs(espMap) do o.hl:Destroy(); o.bg:Destroy() end espMap = {} end
+        if next(espMap) then for _,hl in pairs(espMap) do hl:Destroy() end espMap = {} end
         return
     end
     local alive = {}
@@ -310,83 +388,106 @@ RunService.Heartbeat:Connect(function()
             alive[obj] = true
             if not espMap[obj] then
                 local hl = Instance.new("Highlight")
-                hl.FillColor = Color3.fromRGB(255,210,60); hl.FillTransparency = 0.55
+                hl.FillColor = Color3.fromRGB(255,210,60); hl.FillTransparency = 0.5
                 hl.OutlineColor = Color3.fromRGB(255,240,150); hl.Adornee = obj; hl.Parent = espFolder
-                local bg = Instance.new("BillboardGui")
-                bg.Size = UDim2.new(0,60,0,20); bg.AlwaysOnTop = true; bg.Adornee = obj; bg.Parent = espFolder
-                local tl = Instance.new("TextLabel")
-                tl.Size = UDim2.new(1,0,1,0); tl.BackgroundTransparency = 1; tl.Text = "coin"
-                tl.TextColor3 = Color3.fromRGB(255,230,120); tl.Font = Enum.Font.GothamBold; tl.TextSize = 11; tl.Parent = bg
-                espMap[obj] = {hl = hl, bg = bg}
+                espMap[obj] = hl
             end
         end
     end
-    for part,o in pairs(espMap) do if not alive[part] or not part.Parent then o.hl:Destroy(); o.bg:Destroy(); espMap[part] = nil end end
+    for part,hl in pairs(espMap) do if not alive[part] or not part.Parent then hl:Destroy(); espMap[part] = nil end end
 end)
 
--- PLAYER MARKS + ESP
-local pvFolder = Instance.new("Folder"); pvFolder.Name = "NyxPlayerViz"; pvFolder.Parent = Workspace
+-- PLAYER MARKS + ESP (billboard no PlayerGui + adornee na Head)
 local pvMap = {}
 local ROLE_COLOR = {
     ASSASSINO = Color3.fromRGB(255, 60, 60),
     XERIFE    = Color3.fromRGB(60, 140, 255),
     Inocente  = Color3.fromRGB(60, 220, 120),
 }
+local pgui = plr:WaitForChild("PlayerGui")
+
+local function clearPv(rec)
+    if rec.hl then rec.hl:Destroy() end
+    if rec.bg then rec.bg:Destroy() end
+end
+
 RunService.Heartbeat:Connect(function()
     local murderer, sheriff, any = rolesSnapshot()
     local seen = {}
+    local myPos = hrp() and hrp().Position or Vector3.zero
     for _, p in ipairs(Players:GetPlayers()) do
         seen[p] = true
-        local role
-        if murderer[p] then role = "ASSASSINO"
-        elseif sheriff[p] then role = "XERIFE"
-        elseif any then role = "Inocente"
-        else role = "?" end
-        local color = ROLE_COLOR[role] or Color3.fromRGB(200, 200, 200)
+        if p ~= plr then
+            local role
+            if murderer[p] then role = "ASSASSINO"
+            elseif sheriff[p] then role = "XERIFE"
+            elseif any then role = "Inocente"
+            else role = "?" end
+            local color = ROLE_COLOR[role] or Color3.fromRGB(200, 200, 200)
 
-        local mark = S.markAll
-            or (S.markMurderer and role == "ASSASSINO")
-            or (S.markSheriff and role == "XERIFE")
-            or (S.markInnocent and role == "Inocente")
+            local mark = S.markAll
+                or (S.markMurderer and role == "ASSASSINO")
+                or (S.markSheriff and role == "XERIFE")
+                or (S.markInnocent and role == "Inocente")
 
-        local chr = p.Character
-        local root = chr and chr:FindFirstChild("HumanoidRootPart")
-        local needAny = (mark or S.espPlayers) and root ~= nil
-
-        if needAny then
+            local chr = p.Character
+            local head = chr and (chr:FindFirstChild("Head") or chr:FindFirstChild("HumanoidRootPart"))
+            local root = chr and chr:FindFirstChild("HumanoidRootPart")
             local rec = pvMap[p]
-            if not rec then
-                local hl = Instance.new("Highlight")
-                hl.Parent = pvFolder
-                local bg = Instance.new("BillboardGui")
-                bg.Size = UDim2.new(0, 140, 0, 34); bg.AlwaysOnTop = true
-                bg.StudsOffset = Vector3.new(0, 3, 0); bg.Parent = pvFolder
-                local nameL = Instance.new("TextLabel")
-                nameL.Size = UDim2.new(1, 0, 0, 16); nameL.BackgroundTransparency = 1
-                nameL.Font = Enum.Font.GothamBold; nameL.TextSize = 13; nameL.TextColor3 = color
-                nameL.Parent = bg
-                local roleL = Instance.new("TextLabel")
-                roleL.Size = UDim2.new(1, 0, 0, 14); roleL.Position = UDim2.new(0, 0, 0, 16)
-                roleL.BackgroundTransparency = 1; roleL.Font = Enum.Font.Gotham; roleL.TextSize = 11
-                roleL.TextColor3 = color; roleL.Parent = bg
-                rec = {hl = hl, bg = bg, nameL = nameL, roleL = roleL}
-                pvMap[p] = rec
+
+            if (mark or S.espPlayers) and head then
+                if not rec then
+                    rec = {}
+                    pvMap[p] = rec
+                end
+                -- highlight (marcar)
+                if mark then
+                    if not rec.hl or not rec.hl.Parent then
+                        rec.hl = Instance.new("Highlight")
+                        rec.hl.Parent = chr
+                    end
+                    rec.hl.Adornee = chr
+                    rec.hl.FillColor = color
+                    rec.hl.FillTransparency = 0.6
+                    rec.hl.OutlineColor = color
+                elseif rec.hl then
+                    rec.hl:Destroy(); rec.hl = nil
+                end
+                -- esp nameplate
+                if S.espPlayers then
+                    if not rec.bg or not rec.bg.Parent then
+                        local bg = Instance.new("BillboardGui")
+                        bg.Name = "NyxPV"
+                        bg.Size = UDim2.new(0, 150, 0, 34)
+                        bg.AlwaysOnTop = true
+                        bg.StudsOffset = Vector3.new(0, 2.5, 0)
+                        bg.Parent = pgui
+                        local nameL = Instance.new("TextLabel")
+                        nameL.Size = UDim2.new(1, 0, 0, 16); nameL.BackgroundTransparency = 1
+                        nameL.Font = Enum.Font.GothamBold; nameL.TextSize = 13
+                        nameL.TextStrokeTransparency = 0.6; nameL.Parent = bg
+                        local roleL = Instance.new("TextLabel")
+                        roleL.Size = UDim2.new(1, 0, 0, 14); roleL.Position = UDim2.new(0, 0, 0, 16)
+                        roleL.BackgroundTransparency = 1; roleL.Font = Enum.Font.Gotham; roleL.TextSize = 11
+                        roleL.TextStrokeTransparency = 0.6; roleL.Parent = bg
+                        rec.bg = bg; rec.nameL = nameL; rec.roleL = roleL
+                    end
+                    rec.bg.Adornee = head
+                    local dist = root and math.floor((root.Position - myPos).Magnitude) or 0
+                    rec.nameL.Text = p.Name .. "  [" .. dist .. "m]"
+                    rec.roleL.Text = role
+                    rec.nameL.TextColor3 = color
+                    rec.roleL.TextColor3 = color
+                elseif rec.bg then
+                    rec.bg:Destroy(); rec.bg = nil; rec.nameL = nil; rec.roleL = nil
+                end
+            elseif rec then
+                clearPv(rec); pvMap[p] = nil
             end
-            rec.hl.Adornee = mark and chr or nil
-            rec.hl.FillColor = color; rec.hl.FillTransparency = mark and 0.6 or 1
-            rec.hl.OutlineColor = color
-            rec.bg.Adornee = S.espPlayers and root or nil
-            local dist = root and math.floor((root.Position - (hrp() and hrp().Position or Vector3.zero)).Magnitude) or 0
-            rec.nameL.Text = p.Name .. "  [" .. dist .. "m]"
-            rec.roleL.Text = role
-            rec.nameL.TextColor3 = color
-        else
-            local rec = pvMap[p]
-            if rec then rec.hl:Destroy(); rec.bg:Destroy(); pvMap[p] = nil end
         end
     end
     for p, rec in pairs(pvMap) do
-        if not seen[p] then rec.hl:Destroy(); rec.bg:Destroy(); pvMap[p] = nil end
+        if not seen[p] then clearPv(rec); pvMap[p] = nil end
     end
 end)
 
@@ -431,6 +532,19 @@ local function applyFullbright(on)
     end
 end
 
+-- preset recomendado: tudo que deixa o farm rapido e safe
+local function applyRecommended(v)
+    S.recommended = v
+    if v then
+        S.method = "Fly"; S.range = 120; S.delay = 0.05; S.flySpeed = 150
+        S.noclip = true; S.autoNoclip = true
+        S.antiVoid = true; S.antiAfk = true; S.antiRagdoll = true; S.antiFreeze = true; S.antiKick = true
+        S.esp = true; S.safeFarm = true; S.dangerRadius = 55
+        applyAntiKick()
+        log("config recomendada aplicada")
+    end
+end
+
 -- roles
 local function toolHas(p, kws)
     local c = p.Character; local bp = p:FindFirstChild("Backpack")
@@ -445,7 +559,7 @@ local function toolHas(p, kws)
     end
     return false
 end
-local function rolesSnapshot()
+rolesSnapshot = function()
     local murderer, sheriff, any = {}, {}, false
     for _, p in ipairs(Players:GetPlayers()) do
         if toolHas(p, {"knife"}) then murderer[p] = true; any = true end
@@ -528,7 +642,10 @@ local function buildUI()
     fg:AddSlider("Range", { Title = tr("range"), Min = 20, Max = 200, Default = S.range, Rounding = 0 }):OnChanged(function(v) S.range = v end)
     fg:AddSlider("Delay", { Title = tr("delay"), Min = 0.05, Max = 1, Default = S.delay, Rounding = 2 }):OnChanged(function(v) S.delay = v end)
     fg:AddSlider("FlySpeed", { Title = tr("flyspeed"), Min = 30, Max = 200, Default = S.flySpeed, Rounding = 0 }):OnChanged(function(v) S.flySpeed = v end)
+    fg:AddSlider("Danger", { Title = "Raio de perigo (safe)", Min = 20, Max = 120, Default = S.dangerRadius, Rounding = 0 }):OnChanged(function(v) S.dangerRadius = v end)
     local fr = Tabs.Farm:AddSection("+")
+    fr:AddToggle("Recommended", { Title = "Config Recomendada", Default = S.recommended }):OnChanged(applyRecommended)
+    fr:AddToggle("SafeFarm", { Title = "Safe Farm (esconder do assassino)", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     fr:AddToggle("AutoNoclip", { Title = tr("autonc"), Default = S.autoNoclip }):OnChanged(function(v) S.autoNoclip = v end)
     fr:AddToggle("ESP", { Title = tr("esp"), Default = S.esp }):OnChanged(function(v) S.esp = v end)
     fr:AddToggle("FlyCoins", { Title = tr("flycont"), Default = S.flyCoins }):OnChanged(function(v)
