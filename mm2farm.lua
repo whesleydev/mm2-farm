@@ -471,38 +471,6 @@ local function activateAll()
         if t:IsA("Tool") then pcall(function() t:Activate() end) end
     end
 end
-local function isGunTool(t)
-    if not t then return false end
-    local n = t.Name:lower()
-    return n:find("gun") or n:find("revolver") or n:find("pistol")
-end
-local function aimAt(pos)
-    local cam = Workspace.CurrentCamera
-    if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos) end
-end
--- modo arma: mantém distância (kite) e mira na cabeça; faca: cola no alvo
-local function attackRoot(root)
-    local r = hrp(); if not r or not root or not root.Parent then return end
-    local tool = equipByName({"Knife","Gun","Revolver","Pistol"})
-    local gun = isGunTool(tool)
-    local t0 = os.clock()
-    while root.Parent and os.clock() - t0 < 6 do
-        local rr = hrp(); if not rr then break end
-        local head = root.Parent and root.Parent:FindFirstChild("Head")
-        local target = head and head.Position or root.Position
-        local off = rr.Position - target
-        local dir = (off.Magnitude > 0.1) and off.Unit or Vector3.new(0, 0, 1)
-        if gun then
-            rr.CFrame = CFrame.new(target + dir * 14)
-        else
-            rr.CFrame = CFrame.new(target + dir * 2.5)
-        end
-        aimAt(target)
-        activateAll()
-        task.wait(gun and 0.04 or 0.08)
-    end
-end
-
 -- ameaça: assassino sempre; se eu for assassino, o xerife também
 local function dangerRoots()
     local out = murdererRoots()
@@ -837,11 +805,83 @@ local function serverHop()
     end)
 end
 
+local DUMP_FILTER, DUMP_PARA = "", nil
+
+local function fullPath(inst)
+    local parts = {}
+    local cur = inst
+    while cur and cur ~= game do table.insert(parts, 1, cur.Name); cur = cur.Parent end
+    return table.concat(parts, ".")
+end
+local function getRemotes()
+    local out = {}
+    local rs = game:GetService("ReplicatedStorage")
+    for _, d in ipairs(rs:GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then table.insert(out, d) end
+    end
+    pcall(function()
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then table.insert(out, d) end
+        end
+    end)
+    return out
+end
+local function refreshDump()
+    local list = {}
+    for _, r in ipairs(getRemotes()) do
+        local n = fullPath(r)
+        if DUMP_FILTER == "" or n:lower():find(DUMP_FILTER:lower(), 1, true) then table.insert(list, n) end
+    end
+    table.sort(list)
+    if DUMP_PARA then DUMP_PARA:SetDesc(#list .. " remotes\n" .. table.concat(list, "\n")) end
+    return list
+end
+local function setClipboard(txt)
+    if setclipboard then pcall(setclipboard, txt) else log("clipboard indisponivel") end
+end
+local function hookFireServer()
+    local ok, err = pcall(function()
+        local old
+        old = hookmetamethod(game, "__namecall", function(self, ...)
+            local m = getnamecallmethod()
+            if m == "FireServer" or m == "InvokeServer" then log("remote " .. m .. ": " .. fullPath(self)) end
+            return old(self, ...)
+        end)
+    end)
+    if ok then log("hook FireServer on") else log("hook falhou: " .. tostring(err)) end
+end
+local function dumpMap()
+    local m = findMap()
+    log("mapa: " .. (m and m:GetFullName() or "nenhum"))
+    local c = coinContainer()
+    log("coins: " .. (c and c:GetFullName() or "nenhum") .. " | total=" .. #coinList())
+    log("placeId=" .. tostring(game.PlaceId) .. " jobId=" .. tostring(game.JobId))
+end
+local function dumpPlayers()
+    local mu, sh, any = rolesSnapshot()
+    for _, p in ipairs(Players:GetPlayers()) do
+        local role = mu[p] and "murderer" or sh[p] and "sheriff" or (any and "innocent" or "?")
+        local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+        local pos = r and string.format("%.0f,%.0f,%.0f", r.Position.X, r.Position.Y, r.Position.Z) or "sem char"
+        log(p.Name .. " | " .. role .. " | " .. pos)
+    end
+end
+local function dumpTools()
+    local c = char(); local bp = plr:FindFirstChild("Backpack")
+    for _, cont in ipairs({c, bp}) do
+        if cont then
+            for _, t in ipairs(cont:GetChildren()) do
+                if t:IsA("Tool") then log("tool: " .. t.Name) end
+            end
+        end
+    end
+end
+
 -- ================= UI BUILD =================
 local Lib, Window, Tabs, playerPara
 
 local LIB_URLS = {
-    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@686e25bd3639ca9b69bbc23c274111e73bdfe23b/nyxui.lua",
+    "https://cdn.jsdelivr.net/gh/whesleydev/nyx-ui@7a100c14d466df1ab6affbfd5cf8a90fd06010ce/nyxui.lua",
     "https://raw.githubusercontent.com/whesleydev/nyx-ui/main/nyxui.lua",
 }
 
@@ -884,7 +924,7 @@ local function buildUI()
 
     Tabs = {
         Farm   = Window:AddTab({ Title = tr("farm"),   Icon = "farm" }),
-        Combat = Window:AddTab({ Title = "Combat",      Icon = "combat" }),
+        Dump   = Window:AddTab({ Title = "Dump",        Icon = "dump" }),
         Player = Window:AddTab({ Title = tr("player"),  Icon = "player" }),
         Anti   = Window:AddTab({ Title = tr("anti"),    Icon = "anti" }),
         Mov    = Window:AddTab({ Title = tr("mov"),     Icon = "move" }),
@@ -930,17 +970,33 @@ local function buildUI()
     xp:AddToggle("SafeFarm", { Title = "Teleportar quando assassino vem", Default = S.safeFarm }):OnChanged(function(v) S.safeFarm = v end)
     xp:AddInput("Danger", { Title = "Raio de perigo", Default = tostring(S.dangerRadius), Placeholder = "ex: 55" }):OnChanged(function(v) local n = tonumber(v); if n then S.dangerRadius = n end end)
 
-    local xc = Tabs.Combat:AddSection("Combate")
-    xc:AddParagraph({ Title = "Meu papel", Content = "muda por round" })
-    xc:AddButton({ Title = "Ver meu papel", Callback = function() log("papel atual: " .. myRole()) end })
-    xc:AddButton({ Title = "Matar Xerife (se assassino)", Callback = function()
-        local r = roleRoots("sheriff")[1]
-        if r then task.spawn(attackRoot, r) else log("sem xerife") end
+    -- DUMP (temporario: ferramenta de desenvolvimento)
+    local dr = Tabs.Dump:AddSection("Remotes")
+    dr:AddInput("DumpFilter", { Title = "Filtro", Default = "", Placeholder = "nome do remote" }):OnChanged(function(v)
+        DUMP_FILTER = tostring(v or "")
+        refreshDump()
+    end)
+    dr:AddButton({ Title = "Listar remotes", Callback = function()
+        local l = refreshDump()
+        Window:Notify({ Title = "Dump", Content = #l .. " remotes encontrados" })
     end })
-    xc:AddButton({ Title = "Matar Assassino (se xerife)", Callback = function()
-        local r = roleRoots("murderer")[1]
-        if r then task.spawn(attackRoot, r) else log("sem assassino") end
+    dr:AddButton({ Title = "Copiar lista", Callback = function()
+        local l = refreshDump()
+        setClipboard(table.concat(l, "\n"))
     end })
+    dr:AddToggle("HookFS", { Title = "Hook: logar FireServer", Default = false }):OnChanged(function(v)
+        if v then hookFireServer() else log("hook FireServer: off (relog para desligar)") end
+    end)
+    DUMP_PARA = dr:AddParagraph({ Title = "Remotes", Content = "clique em Listar remotes" })
+
+    local dd = Tabs.Dump:AddSection("Dump completo")
+    dd:AddButton({ Title = "Dump mapa", Callback = function() dumpMap() end })
+    dd:AddButton({ Title = "Dump jogadores", Callback = function() dumpPlayers() end })
+    dd:AddButton({ Title = "Dump ferramentas", Callback = function() dumpTools() end })
+    dd:AddButton({ Title = "Dump tudo", Callback = function()
+        dumpMap(); dumpPlayers(); dumpTools()
+    end })
+    dd:AddButton({ Title = "Copiar dump", Callback = function() setClipboard(table.concat(LOGS, "\n")) end })
 
     -- ANTI
     local ag = Tabs.Anti:AddSection(tr("anti"))
