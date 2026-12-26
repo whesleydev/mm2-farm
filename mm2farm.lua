@@ -346,7 +346,7 @@ function Farm.PhysicalCoins()
             if p and isFinitePos(p) then
                 local d = (p - root.Position).Magnitude
                 local dy = math.abs(p.Y - root.Position.Y)
-                if p.Y > -15 and dy <= 120 and d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then
+                if p.Y >= 0 and dy <= 120 and d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then
                     best, bestD = entry, d
                 end
             end
@@ -363,15 +363,37 @@ function Farm.PhysicalCoins()
     end)
     local spd = tonumber(S.flySpeed) or 80
     local t0 = os.clock()
-    while os.clock() - t0 < 12 do
+    local lastPos, lastMove = nil, os.clock()
+    local voided = false
+    while os.clock() - t0 < 10 do
         local cur = hrp()
         if not cur or not best.obj or not best.obj.Parent then break end
+        if cur.Position.Y < -20 then voided = true; break end
         local live = getPos(best.part) or targetPos
         local dir = live - cur.Position
         local d = dir.Magnitude
         if d <= 2.5 then break end
         local dt = RunService.Heartbeat:Wait()
         cur.CFrame = cur.CFrame + dir.Unit * math.min(spd * dt, d)
+        if lastPos and (cur.Position - lastPos).Magnitude < 0.6 then
+            if os.clock() - lastMove > 0.6 then break end
+        else
+            lastPos = cur.Position
+            lastMove = os.clock()
+        end
+    end
+    if voided then
+        Farm.skip[best.part] = os.clock() + 8
+        pcall(function()
+            local cur = hrp()
+            if cur and lastSafe then cur.CFrame = lastSafe + Vector3.new(0, 4, 0) end
+        end)
+        pcall(Move.Stop)
+        return false, "caiu no void"
+    end
+    if not best.obj or not best.obj.Parent then
+        Farm.skip[best.part] = os.clock() + 5
+        return false, "moeda sumiu"
     end
 
     for _ = 1, 2 do
