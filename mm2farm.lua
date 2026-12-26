@@ -353,9 +353,24 @@ function Farm.PhysicalCoins()
     local targetPos = getPos(best.part)
     if not targetPos then return false, "sem posicao" end
 
-    if not safeTP(targetPos) then
-        Farm.skip[best.part] = os.clock() + 5
-        return false, "moeda fora de alcance"
+    Move.Noclip(true)
+    pcall(function()
+        local h = hum()
+        if h then h.PlatformStand = true end
+    end)
+    local spd = tonumber(S.flySpeed) or 80
+    local startT = os.clock()
+    local timeout = math.clamp((bestD / spd) + 4, 2, 20)
+    while os.clock() - startT < timeout do
+        local cur = hrp()
+        if not cur then break end
+        if not best.obj or not best.obj.Parent then break end
+        local live = getPos(best.part) or targetPos
+        local dir = live - cur.Position
+        local d = dir.Magnitude
+        if d <= 3 then break end
+        local dt = RunService.Heartbeat:Wait()
+        cur.CFrame = CFrame.new(cur.Position + dir.Unit * math.min(spd * dt, d))
     end
 
     for _ = 1, 2 do
