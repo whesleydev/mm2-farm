@@ -346,7 +346,7 @@ function Farm.PhysicalCoins()
             if p and isFinitePos(p) then
                 local d = (p - root.Position).Magnitude
                 local dy = math.abs(p.Y - root.Position.Y)
-                if dy <= 120 and d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then
+                if p.Y > -15 and dy <= 120 and d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then
                     best, bestD = entry, d
                 end
             end
@@ -410,8 +410,20 @@ function Farm.PhysicalCoins()
             end
         end)
         task.wait(0.08)
-        if not best.obj.Parent then return true end
+        if not best.obj.Parent then
+            pcall(function()
+                local h = hum()
+                if h then h.PlatformStand = false end
+            end)
+            pcall(Move.Noclip, false)
+            return true
+        end
     end
+    pcall(function()
+        local h = hum()
+        if h then h.PlatformStand = false end
+    end)
+    pcall(Move.Noclip, false)
     Farm.skip[best.part] = os.clock() + 2
     Farm.errors = Farm.errors + 1
     return false, "nao coletou"
@@ -421,7 +433,6 @@ function Farm.StartLoop()
     if Farm.running then return end
     Farm.running = true
     Farm.paused = false
-    pcall(Move.Noclip, true)
     Farm.thread = task.spawn(function()
         while Farm.running do
             if Farm.paused then
@@ -486,9 +497,10 @@ end
 
 local function rescueVoid()
     if voidActive or os.clock() < voidCooldown then return end
+    if Move.moving or Farm.running then return end
     local r = hrp(); if not r then return end
     local fy = lastSafe and lastSafe.Position.Y or 0
-    local inVoid = (r.Position.Y < -20) or (lastSafe and r.Position.Y < fy - 200)
+    local inVoid = (r.Position.Y < -35) or (lastSafe and r.Position.Y < fy - 300)
     if lastSafe and not isFinitePos(lastSafe.Position) then lastSafe = nil; fy = 0 end
     if not inVoid then return end
 
