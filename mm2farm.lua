@@ -356,7 +356,10 @@ function Farm.PhysicalCoins()
     local targetPos = getPos(best.part)
     if not targetPos then return false, "sem posicao" end
 
-    Move.Noclip(true)
+    pcall(function()
+        local r = hrp()
+        if r then r.Anchored = true end
+    end)
     pcall(function()
         local h = hum()
         if h then h.PlatformStand = true end
@@ -387,6 +390,10 @@ function Farm.PhysicalCoins()
         pcall(function()
             local cur = hrp()
             if cur and lastSafe then cur.CFrame = lastSafe + Vector3.new(0, 4, 0) end
+        end)
+        pcall(function()
+            local r = hrp()
+            if r then r.Anchored = false end
         end)
         pcall(Move.Stop)
         return false, "caiu no void"
@@ -456,6 +463,14 @@ function Farm.StopLoop()
     S.farm = false
     pcall(Move.Stop)
     pcall(Move.Noclip, false)
+    pcall(function()
+        local r = hrp()
+        if r then r.Anchored = false end
+    end)
+    pcall(function()
+        local h = hum()
+        if h then h.PlatformStand = false end
+    end)
     log("auto farm parado")
 end
 
