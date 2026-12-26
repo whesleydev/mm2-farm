@@ -345,7 +345,10 @@ function Farm.PhysicalCoins()
             local p = getPos(part)
             if p and isFinitePos(p) then
                 local d = (p - root.Position).Magnitude
-                if d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then best, bestD = entry, d end
+                local dy = math.abs(p.Y - root.Position.Y)
+                if dy <= 120 and d <= (tonumber(S.maxDist) or 600) and (not bestD or d < bestD) then
+                    best, bestD = entry, d
+                end
             end
         end
     end
@@ -359,18 +362,35 @@ function Farm.PhysicalCoins()
         if h then h.PlatformStand = true end
     end)
     local spd = tonumber(S.flySpeed) or 80
-    local startT = os.clock()
-    local timeout = math.clamp((bestD / spd) + 4, 2, 20)
-    while os.clock() - startT < timeout do
+    local function goal()
+        return (getPos(best.part) or targetPos) + Vector3.new(0, 2.5, 0)
+    end
+    local function step(dt, dir)
         local cur = hrp()
-        if not cur then break end
-        if not best.obj or not best.obj.Parent then break end
-        local live = getPos(best.part) or targetPos
-        local dir = live - cur.Position
-        local d = dir.Magnitude
-        if d <= 3 then break end
+        if not cur then return false end
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(spd * dt, dir.Magnitude)
+        return true
+    end
+
+    local t0 = os.clock()
+    while os.clock() - t0 < 12 do
+        local cur = hrp()
+        if not cur or not best.obj or not best.obj.Parent then break end
+        local d = goal()
+        local flat = Vector3.new(d.X - cur.Position.X, 0, d.Z - cur.Position.Z)
+        if flat.Magnitude <= 2.5 then break end
         local dt = RunService.Heartbeat:Wait()
-        cur.CFrame = CFrame.new(cur.Position + dir.Unit * math.min(spd * dt, d))
+        step(dt, flat)
+    end
+    t0 = os.clock()
+    while os.clock() - t0 < 4 do
+        local cur = hrp()
+        if not cur or not best.obj or not best.obj.Parent then break end
+        local d = goal()
+        local dy = d.Y - cur.Position.Y
+        if math.abs(dy) <= 2.5 then break end
+        local dt = RunService.Heartbeat:Wait()
+        step(dt, Vector3.new(0, dy, 0))
     end
 
     for _ = 1, 2 do
