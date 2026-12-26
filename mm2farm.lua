@@ -362,35 +362,16 @@ function Farm.PhysicalCoins()
         if h then h.PlatformStand = true end
     end)
     local spd = tonumber(S.flySpeed) or 80
-    local function goal()
-        return (getPos(best.part) or targetPos) + Vector3.new(0, 2.5, 0)
-    end
-    local function step(dt, dir)
-        local cur = hrp()
-        if not cur then return false end
-        cur.CFrame = cur.CFrame + dir.Unit * math.min(spd * dt, dir.Magnitude)
-        return true
-    end
-
     local t0 = os.clock()
     while os.clock() - t0 < 12 do
         local cur = hrp()
         if not cur or not best.obj or not best.obj.Parent then break end
-        local d = goal()
-        local flat = Vector3.new(d.X - cur.Position.X, 0, d.Z - cur.Position.Z)
-        if flat.Magnitude <= 2.5 then break end
+        local live = getPos(best.part) or targetPos
+        local dir = live - cur.Position
+        local d = dir.Magnitude
+        if d <= 2.5 then break end
         local dt = RunService.Heartbeat:Wait()
-        step(dt, flat)
-    end
-    t0 = os.clock()
-    while os.clock() - t0 < 4 do
-        local cur = hrp()
-        if not cur or not best.obj or not best.obj.Parent then break end
-        local d = goal()
-        local dy = d.Y - cur.Position.Y
-        if math.abs(dy) <= 2.5 then break end
-        local dt = RunService.Heartbeat:Wait()
-        step(dt, Vector3.new(0, dy, 0))
+        cur.CFrame = cur.CFrame + dir.Unit * math.min(spd * dt, d)
     end
 
     for _ = 1, 2 do
@@ -409,21 +390,9 @@ function Farm.PhysicalCoins()
                 else prompt:InputHoldBegin(); task.wait(0.05); prompt:InputHoldEnd() end
             end
         end)
-        task.wait(0.08)
-        if not best.obj.Parent then
-            pcall(function()
-                local h = hum()
-                if h then h.PlatformStand = false end
-            end)
-            pcall(Move.Noclip, false)
-            return true
-        end
+        task.wait(0.06)
+        if not best.obj.Parent then return true end
     end
-    pcall(function()
-        local h = hum()
-        if h then h.PlatformStand = false end
-    end)
-    pcall(Move.Noclip, false)
     Farm.skip[best.part] = os.clock() + 2
     Farm.errors = Farm.errors + 1
     return false, "nao coletou"
